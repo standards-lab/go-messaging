@@ -7,6 +7,26 @@ changelog covers this sub-module only; the base module keeps its own.
 
 ## [Unreleased]
 
+## [v0.7.0] - 2026-11-28
+
+### Added
+
+- `Broker.Follow`, which implements `messaging.Journal.Follow`: it yields a subject's events
+  after a sequence, first those stored and then each as it is stored, until its context ends,
+  through an ordered consumer filtered on the subject, headers only under
+  `FollowOptions.HeadersOnly`. A consumer the server loses is re-created after the last event
+  yielded, without limit, so a lost stream ends the follow only when its context does, and
+  without an error. The consumer is deleted when the follow ends.
+
+### Changed
+
+- The `go-messaging` requirement is replaced by the working tree, for `Journal.Follow`, until
+  go-messaging v0.7.0 is released.
+- The `go-core` requirement is v0.14.0, which adds the `sse` package; nothing this module uses
+  changes.
+- The `go-messaging` requirement is v0.6.0, which adds `Setup.Recorder`; the provider is
+  unchanged.
+
 ## [v0.6.0] - 2026-11-27
 
 ### Changed
@@ -131,7 +151,8 @@ changelog covers this sub-module only; the base module keeps its own.
   (`nats:2.15.1-alpine`, JetStream on tmpfs), through `mise run integration:nats`.
 - The module requires `go-messaging` v0.1.0, go-core v0.10.0, and nats.go v1.54.0.
 
-[Unreleased]: https://github.com/standards-lab/go-messaging/compare/nats/v0.6.0...HEAD
+[Unreleased]: https://github.com/standards-lab/go-messaging/compare/nats/v0.7.0...HEAD
+[v0.7.0]: https://github.com/standards-lab/go-messaging/compare/nats/v0.6.0...nats/v0.7.0
 [v0.6.0]: https://github.com/standards-lab/go-messaging/compare/nats/v0.5.0...nats/v0.6.0
 [v0.5.0]: https://github.com/standards-lab/go-messaging/compare/nats/v0.4.0...nats/v0.5.0
 [v0.4.0]: https://github.com/standards-lab/go-messaging/compare/nats/v0.3.0...nats/v0.4.0

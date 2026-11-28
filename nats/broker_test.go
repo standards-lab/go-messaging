@@ -261,3 +261,44 @@ func TestReadRefusesSubjectOutsidePrefix(t *testing.T) {
 		}
 	}
 }
+
+func followErrs(t *testing.T, b *nats.Broker, subject string) []error {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var errs []error
+	for _, err := range b.Follow(ctx, subject, 0, messaging.FollowOptions{}) {
+		errs = append(errs, err)
+	}
+	return errs
+}
+
+func TestFollowRejects(t *testing.T) {
+	b := newBroker(t, closedURL(t))
+	for _, subject := range []string{"", "test..a", "test.", "test.*", "test.>", "test.a b"} {
+		errs := followErrs(t, b, subject)
+		if len(errs) != 1 || errs[0] == nil || errors.Is(errs[0], nats.ErrNotStarted) {
+			t.Errorf("subject %q: Follow yielded %v, want one rejection", subject, errs)
+		}
+	}
+	if errs := followErrs(t, b, "test.journal"); len(errs) != 1 || !errors.Is(errs[0], nats.ErrNotStarted) {
+		t.Errorf("Follow yielded %v, want ErrNotStarted alone", errs)
+	}
+}
+
+func TestFollowRefusesSubjectOutsidePrefix(t *testing.T) {
+	b := newBroker(t, closedURL(t))
+	for _, subject := range []string{"orders.journal", "test", "testing.journal", "other.test.journal"} {
+		errs := followErrs(t, b, subject)
+		if len(errs) != 1 || errs[0] == nil || errors.Is(errs[0], nats.ErrNotStarted) {
+			t.Errorf("%s: Follow yielded %v, want one refusal", subject, errs)
+			continue
+		}
+		if !event.IsPermanent(errs[0]) {
+			t.Errorf("%s: Follow yielded %v, want a permanent error", subject, errs[0])
+		}
+		if msg := errs[0].Error(); !strings.Contains(msg, strconv.Quote(subject)) || !strings.Contains(msg, `"test"`) {
+			t.Errorf("%s: Follow yielded %v, want it to name the subject and the prefix test", subject, errs[0])
+		}
+	}
+}

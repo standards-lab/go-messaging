@@ -284,6 +284,44 @@ published one, so it reaches the stream's subscriptions. A subscription's type f
 subject an event is on, not its type, so a consumer of appended events names their subjects in its
 `Types`.
 
+## Following a subject
+
+`Journal.Follow` reads a subject like `Read` and then keeps going: it yields the events stored
+after a sequence, then each event as it is stored, until its context ends. A worker that holds a
+job fences itself this way: it follows the job's subject from the sequence of the `started` event
+it appended, and stops the work when the job is cancelled or another worker starts it again:
+
+```go
+subject := "jobs.job.42" // under the broker's prefix
+// startedAt: the sequence Append returned for this worker's started event
+
+ctx, cancel := context.WithCancel(ctx)
+defer cancel()
+opts := messaging.FollowOptions{HeadersOnly: true}
+
+for entry, err := range broker.Follow(ctx, subject, startedAt, opts) {
+	if err != nil {
+		return err
+	}
+	switch entry.Event.Type {
+	case "jobs.job.cancel_requested", "jobs.job.started":
+		return stop(entry) // fenced: cancelled, or a newer worker started the job
+	}
+}
+```
+
+`HeadersOnly` leaves each event's `Data` nil, so a follower that decides on an event's type does
+not carry its payload; the zero `FollowOptions` yields each event whole, as `Read` does. When the
+context ends, the loop ends without yielding an error, so a caller that needs the reason checks
+`ctx.Err()`. Breaking out of the loop releases what the follow holds. `Journal.Follow`'s
+documentation states the rest of what a follow yields.
+
+On NATS, a follow reads through an ordered consumer that lives on the server. A loop body that
+blocks longer than the consumer's `InactiveThreshold`, 5m by default, lets the server delete the
+consumer, and nats.go re-creates it after the last event yielded, at the cost of a reset and with
+no entry lost. A lost stream never surfaces as an error: the follow retries the re-creation until
+its context ends, and then ends without one.
+
 ## The work queue
 
 A `messaging.Queue` holds durable jobs apart from the broker's stream: each event enqueued waits

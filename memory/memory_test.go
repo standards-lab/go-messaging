@@ -88,6 +88,37 @@ func TestReadStopsAtUndecodable(t *testing.T) {
 	}
 }
 
+func TestFollowStopsAtUndecodable(t *testing.T) {
+	b := memory.New()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if _, err := b.Append(ctx, "s", 0, event.Event{ID: "1", Source: "/t", Type: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	b.AppendRaw("s", event.Header{}, []byte("not an event"))
+	if _, err := b.Append(ctx, "s", 2, event.Event{ID: "3", Source: "/t", Type: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	var errs []error
+	for entry, err := range b.Follow(ctx, "s", 0, messaging.FollowOptions{}) {
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		got = append(got, entry.Event.ID)
+	}
+	if ctx.Err() != nil {
+		t.Fatal("the follow waited past the undecodable message, want it to end there")
+	}
+	if want := []string{"1"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("followed %v, want %v: the follow ends at the undecodable message", got, want)
+	}
+	if len(errs) != 1 {
+		t.Errorf("the follow yielded %d errors, want the undecodable message's one", len(errs))
+	}
+}
+
 func TestLateOutcomeIgnored(t *testing.T) {
 	b := memory.New()
 	sub := messaging.Subscription{Name: "late", AckWait: 50 * time.Millisecond}

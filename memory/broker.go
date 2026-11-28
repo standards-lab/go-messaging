@@ -25,6 +25,7 @@ type Broker struct {
 	log       []message
 	consumers map[string]*consumer
 	seen      map[identity]seen
+	wake      chan struct{}
 }
 
 type identity struct{ source, id string }
@@ -43,7 +44,7 @@ type message struct {
 
 // New returns an empty broker.
 func New() *Broker {
-	return &Broker{consumers: map[string]*consumer{}, seen: map[identity]seen{}}
+	return &Broker{consumers: map[string]*consumer{}, seen: map[identity]seen{}, wake: make(chan struct{})}
 }
 
 var (
@@ -52,9 +53,9 @@ var (
 )
 
 // Publish appends e to the log on its type's subject and wakes every
-// consumer. When an event with e's source and id was published or appended
-// within [messaging.DefaultDuplicates], Publish instead drops e and returns
-// nil.
+// consumer and follow. When an event with e's source and id was published
+// or appended within [messaging.DefaultDuplicates], Publish instead drops e
+// and returns nil.
 func (b *Broker) Publish(_ context.Context, e event.Event) error {
 	h, body, err := messaging.Encode(e)
 	if err != nil {
@@ -132,6 +133,53 @@ func (b *Broker) Read(_ context.Context, subject string, after uint64) iter.Seq2
 	}
 }
 
+// Follow yields subject's events after the stream sequence after, as
+// [messaging.Journal] describes. It takes the log as it stands, yields what
+// it holds past the last event yielded, and, with no more, waits for the
+// next Publish or Append to wake it; it holds nothing while it yields or
+// waits. Under [messaging.FollowOptions.HeadersOnly] it decodes each event
+// from its headers alone.
+func (b *Broker) Follow(ctx context.Context, subject string, after uint64, opts messaging.FollowOptions) iter.Seq2[messaging.Entry, error] {
+	return func(yield func(messaging.Entry, error) bool) {
+		if err := messaging.CheckType(subject); err != nil {
+			yield(messaging.Entry{}, fmt.Errorf("memory: follow %q: subject: %w", subject, err))
+			return
+		}
+		next := after
+		for {
+			b.mu.Lock()
+			log, wake := b.log, b.wake
+			b.mu.Unlock()
+			for ; next < uint64(len(log)); next++ {
+				m, seq := log[next], next+1
+				if m.subject != subject {
+					continue
+				}
+				if ctx.Err() != nil {
+					return
+				}
+				body := m.body
+				if opts.HeadersOnly {
+					body = nil
+				}
+				e, err := event.Decode(m.header, body)
+				if err != nil {
+					yield(messaging.Entry{}, fmt.Errorf("memory: follow %q: message %d: %w", subject, seq, err))
+					return
+				}
+				if !yield(messaging.Entry{Event: e, Sequence: seq}, nil) {
+					return
+				}
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-wake:
+			}
+		}
+	}
+}
+
 func (b *Broker) duplicate(key identity, now time.Time) (uint64, bool) {
 	for id, s := range b.seen {
 		if now.Sub(s.at) >= messaging.DefaultDuplicates {
@@ -153,10 +201,16 @@ func (b *Broker) last(subject string) uint64 {
 
 func (b *Broker) add(m message) uint64 {
 	b.log = append(b.log, m)
+	b.wakeAll()
+	return uint64(len(b.log))
+}
+
+func (b *Broker) wakeAll() {
+	close(b.wake)
+	b.wake = make(chan struct{})
 	for _, c := range b.consumers {
 		c.wakeAll()
 	}
-	return uint64(len(b.log))
 }
 
 func carriable(h event.Header) error {

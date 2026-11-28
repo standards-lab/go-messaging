@@ -22,7 +22,7 @@ written detail when a session is about to build it.
 
 - **Broker contract and subscriptions** (built): the root package, `messaging`
   ([doc.go](../doc.go), [broker.go](../broker.go)).
-- **Journal** (built): the guarded append and the bounded read on a stream subject
+- **Journal** (built): the guarded append, the bounded read, and the follow on a stream subject
   ([doc.go](../doc.go), [journal.go](../journal.go)), implemented by the memory and NATS
   providers ([memory/doc.go](../memory/doc.go), [nats/doc.go](../nats/doc.go)) and proven by
   `messagingtest.RunJournal` ([messagingtest/doc.go](../messagingtest/doc.go)).

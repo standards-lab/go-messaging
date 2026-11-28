@@ -7,6 +7,23 @@ only; the `postgres` and `nats` sub-modules keep their own.
 
 ## [Unreleased]
 
+## [v0.7.0] - 2026-11-28
+
+### Added
+
+- `Journal.Follow`, which yields a subject's events after a stream sequence, the stored ones
+  first and then each as it is stored, until its context ends, and `FollowOptions`, whose
+  `HeadersOnly` yields each event without its `Data`. A follow never yields an event on another
+  subject, waits on a subject with nothing new, and ends without an error when its context does.
+  **Breaking** for any other `Journal` implementer, which must add `Follow`.
+- `memory.Broker.Follow`, which every publish and append wakes, and the follow cases in
+  `messagingtest.RunJournal`, which every journal provider now passes.
+
+### Changed
+
+- The `go-core` requirement is v0.14.0, which adds the `sse` package; nothing this module uses
+  changes.
+
 ## [v0.6.0] - 2026-11-27
 
 ### Added
@@ -262,7 +279,8 @@ v0.7.0, which make the same change to their own constructors and transactions.
 - The base module depends on the standard library, go-core, and sqlate and sqlate/query, which
   depguard enforces.
 
-[Unreleased]: https://github.com/standards-lab/go-messaging/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/standards-lab/go-messaging/compare/v0.7.0...HEAD
+[v0.7.0]: https://github.com/standards-lab/go-messaging/compare/v0.6.0...v0.7.0
 [v0.6.0]: https://github.com/standards-lab/go-messaging/compare/v0.5.0...v0.6.0
 [v0.5.0]: https://github.com/standards-lab/go-messaging/compare/v0.4.0...v0.5.0
 [v0.4.0]: https://github.com/standards-lab/go-messaging/compare/v0.3.0...v0.4.0

@@ -7,6 +7,15 @@ changelog covers this sub-module only; the base module keeps its own.
 
 ## [Unreleased]
 
+## [v0.6.0] - 2026-11-28
+
+### Changed
+
+- The `go-core` requirement is v0.14.0, which adds the `sse` package; nothing this module uses
+  changes.
+- The `go-messaging` requirement is v0.6.0, which adds `Setup.Recorder`; the outbox and inbox are
+  unchanged.
+
 ## [v0.5.0] - 2026-11-27
 
 ### Changed
@@ -99,7 +108,8 @@ changelog covers this sub-module only; the base module keeps its own.
 - The module requires `go-messaging` v0.1.0, `sqlate` and `sqlate/postgres` v0.5.0, and pgx
   v5.11.0, with the `sqlate/sqlint` tool at v0.3.0.
 
-[Unreleased]: https://github.com/standards-lab/go-messaging/compare/postgres/v0.5.0...HEAD
+[Unreleased]: https://github.com/standards-lab/go-messaging/compare/postgres/v0.6.0...HEAD
+[v0.6.0]: https://github.com/standards-lab/go-messaging/compare/postgres/v0.5.0...postgres/v0.6.0
 [v0.5.0]: https://github.com/standards-lab/go-messaging/compare/postgres/v0.4.0...postgres/v0.5.0
 [v0.4.0]: https://github.com/standards-lab/go-messaging/compare/postgres/v0.3.0...postgres/v0.4.0
 [v0.3.0]: https://github.com/standards-lab/go-messaging/compare/postgres/v0.2.0...postgres/v0.3.0

@@ -8,8 +8,9 @@
 //     [Broker.Publish], [Broker.Subscribe], and [Broker.Conn]; and a
 //     [messaging.Journal] on the same stream, with [Broker.Append], which
 //     stores an event on a subject the caller names, guarded by the
-//     subject's last stream sequence, and [Broker.Read], which reads a
-//     subject back in order
+//     subject's last stream sequence, [Broker.Read], which reads a subject
+//     back in order, and [Broker.Follow], which follows a subject as its
+//     events are stored
 //   - [Config], the service's nats block, with [Config.Merge],
 //     [Config.Finalize], and [Config.Validate]; and [DefaultURL], the server
 //     Finalize fills in
@@ -53,7 +54,13 @@
 // [Broker.Append] stores an event on the subject its caller names instead,
 // which must be under Prefix too; the event's type is unchanged, and a
 // consumer's type filter matches the subject. [Broker.Read] reads such a
-// subject, under Prefix as well.
+// subject, under Prefix as well, and [Broker.Follow] follows one.
+//
+// # Following
+//
+// [Broker.Follow] reads through an ordered consumer that lives on the server
+// while the follow waits, and re-creates the consumer when the server loses
+// it; its doc states what a follow yields across that loss.
 //
 // # Sources
 //

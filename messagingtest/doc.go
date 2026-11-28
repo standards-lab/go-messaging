@@ -35,9 +35,17 @@
 // value holding CR or LF, and a subject that breaks [messaging.CheckType].
 // They prove the read: a subject's events come back after a sequence, in
 // order and intact, ending where the subject stood when the read began, and
-// a read stopped early holds nothing that blocks an append. An appended
-// event reaches the broker's subscriptions, and a type filter matches its
-// subject, not its type.
+// a read stopped early holds nothing that blocks an append. They prove the
+// follow: a subject's events come back after a sequence, those stored
+// first and then each as it is appended, never one on another subject; a
+// subject with nothing past the sequence waits; headers only yields each
+// event without its data; the follow ends with no error when its context
+// does, whether waiting or still yielding stored events; a follow stopped
+// early holds nothing that blocks an append; and a subject that breaks
+// [messaging.CheckType] is its one error. A case that proves a follow waits
+// appends while it follows and receives the event within a deadline. An
+// appended event reaches the broker's subscriptions, and a type filter
+// matches its subject, not its type.
 //
 // The queue's cases run each worker's source directly, as its Receive,
 // because a reactor detaches its handlers from the source's cancellation and
