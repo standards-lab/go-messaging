@@ -58,15 +58,9 @@
 //
 // # Following
 //
-// [Broker.Follow] reads through an ordered consumer filtered on its subject,
-// from the sequence after the caller's, delivering headers only when the
-// caller asks. The consumer lives on the server while the follow waits; one
-// the server loses, such as one idle past its five-minute inactive
-// threshold while the loop body blocks, is re-created after the last event
-// yielded, so no event is lost or repeated. A lost stream never ends the
-// follow with an error: it retries the re-creation until its context ends,
-// and then ends at once and without one. The consumer is deleted when the
-// follow ends.
+// [Broker.Follow] reads through an ordered consumer that lives on the server
+// while the follow waits, and re-creates the consumer when the server loses
+// it; its doc states what a follow yields across that loss.
 //
 // # Sources
 //

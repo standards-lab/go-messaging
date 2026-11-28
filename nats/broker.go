@@ -376,9 +376,10 @@ func (b *Broker) read(ctx context.Context, subject string, after uint64, yield f
 // on subject, which delivers headers only under
 // [messaging.FollowOptions.HeadersOnly], so each event has a nil Data.
 // When the server loses the consumer, as it deletes one idle past its
-// inactive threshold while the loop body blocks, the follow re-creates it
-// after the last event yielded, retrying without limit until ctx ends: a
-// deleted stream never yields an error. When ctx ends the follow ends
+// inactive threshold, five minutes, while the loop body blocks, the follow
+// re-creates it after the last event yielded, so no event is lost or
+// repeated, retrying without limit until ctx ends: a deleted stream never
+// yields an error. When ctx ends the follow ends
 // without an error, whether it is waiting, re-creating its consumer, or
 // still yielding stored events. A message that does not decode yields its
 // error and ends the follow. The consumer is deleted when the follow ends,

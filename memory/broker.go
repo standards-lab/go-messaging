@@ -53,9 +53,9 @@ var (
 )
 
 // Publish appends e to the log on its type's subject and wakes every
-// consumer and follow. When an event with e's source and id was published or appended
-// within [messaging.DefaultDuplicates], Publish instead drops e and returns
-// nil.
+// consumer and follow. When an event with e's source and id was published
+// or appended within [messaging.DefaultDuplicates], Publish instead drops e
+// and returns nil.
 func (b *Broker) Publish(_ context.Context, e event.Event) error {
 	h, body, err := messaging.Encode(e)
 	if err != nil {
