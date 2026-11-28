@@ -7,6 +7,8 @@ changelog covers this sub-module only; the base module keeps its own.
 
 ## [Unreleased]
 
+## [v0.7.0] - 2026-11-28
+
 ### Added
 
 - `Broker.Follow`, which implements `messaging.Journal.Follow`: it yields a subject's events
@@ -149,7 +151,8 @@ changelog covers this sub-module only; the base module keeps its own.
   (`nats:2.15.1-alpine`, JetStream on tmpfs), through `mise run integration:nats`.
 - The module requires `go-messaging` v0.1.0, go-core v0.10.0, and nats.go v1.54.0.
 
-[Unreleased]: https://github.com/standards-lab/go-messaging/compare/nats/v0.6.0...HEAD
+[Unreleased]: https://github.com/standards-lab/go-messaging/compare/nats/v0.7.0...HEAD
+[v0.7.0]: https://github.com/standards-lab/go-messaging/compare/nats/v0.6.0...nats/v0.7.0
 [v0.6.0]: https://github.com/standards-lab/go-messaging/compare/nats/v0.5.0...nats/v0.6.0
 [v0.5.0]: https://github.com/standards-lab/go-messaging/compare/nats/v0.4.0...nats/v0.5.0
 [v0.4.0]: https://github.com/standards-lab/go-messaging/compare/nats/v0.3.0...nats/v0.4.0
