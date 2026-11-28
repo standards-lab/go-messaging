@@ -7,6 +7,13 @@ changelog covers this sub-module only; the base module keeps its own.
 
 ## [Unreleased]
 
+### Changed
+
+- The `go-core` requirement is v0.14.0, which adds the `sse` package; nothing this module uses
+  changes.
+- The `go-messaging` requirement is v0.6.0, which adds `Setup.Recorder`; the provider is
+  unchanged.
+
 ## [v0.6.0] - 2026-11-27
 
 ### Changed

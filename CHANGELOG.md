@@ -7,6 +7,11 @@ only; the `postgres` and `nats` sub-modules keep their own.
 
 ## [Unreleased]
 
+### Changed
+
+- The `go-core` requirement is v0.14.0, which adds the `sse` package; nothing this module uses
+  changes.
+
 ## [v0.6.0] - 2026-11-27
 
 ### Added
