@@ -42,9 +42,10 @@ its provider's.
   `messaging` migration set, `Verify`, `Pending`, and the retentions, `OutboxRetention` and
   `InboxRetention`, that delete aged published and handled rows a budget at a time.
 - `nats` (sub-module) is the NATS JetStream provider: the `Broker` on one stream, which is also
-  a `Journal`, its `Config` block with the stream's owner switch, and the durable pull consumers
-  its sources bind; and the `Queue` on a stream of its own with work-queue retention, with its
-  `QueueConfig` block. Its `natstest` package gives each test its own stream.
+  a `Journal` that reads and follows a subject through ordered consumers, its `Config` block with
+  the stream's owner switch, and the durable pull consumers its sources bind; and the `Queue` on a
+  stream of its own with work-queue retention, with its `QueueConfig` block. Its `natstest`
+  package gives each test its own stream.
 
 The package documentation, `go doc github.com/standards-lab/go-messaging/...`, is the reference
 for each exported name; each package's `doc.go` inventories its exports.

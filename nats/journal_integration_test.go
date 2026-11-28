@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	natsgo "github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -41,6 +42,13 @@ func (n namespaced) Read(ctx context.Context, subject string, after uint64) iter
 		subject = n.prefix + "." + subject
 	}
 	return n.Broker.Read(ctx, subject, after)
+}
+
+func (n namespaced) Follow(ctx context.Context, subject string, after uint64, opts messaging.FollowOptions) iter.Seq2[messaging.Entry, error] {
+	if subject != "" {
+		subject = n.prefix + "." + subject
+	}
+	return n.Broker.Follow(ctx, subject, after, opts)
 }
 
 func TestAppendRetryAfterLostAck(t *testing.T) {
@@ -253,5 +261,130 @@ func TestReadEndsWhenItsBoundIsDeleted(t *testing.T) {
 				t.Errorf("read %d entries, want the 4999 before the deleted bound", read)
 			}
 		})
+	}
+}
+
+func TestFollowYieldsUndecodableAndStops(t *testing.T) {
+	b, url, stream, prefix := ownerBroker(t)
+	js := jetStream(t, url)
+	ctx, cancel := context.WithTimeout(t.Context(), failsafe)
+	defer cancel()
+	subject := prefix + ".journal"
+	first, err := b.Append(ctx, subject, 0, event.Event{ID: "1", Source: "/test", Type: prefix + ".t"})
+	if err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	ack, err := js.Publish(ctx, subject, []byte("not an event"))
+	if err != nil {
+		t.Fatalf("publish raw bytes: %v", err)
+	}
+	if _, err := b.Append(ctx, subject, ack.Sequence, event.Event{ID: "3", Source: "/test", Type: prefix + ".t"}); err != nil {
+		t.Fatalf("Append after the raw message: %v", err)
+	}
+	var got []messaging.Entry
+	var errs []error
+	for entry, err := range b.Follow(ctx, subject, 0, messaging.FollowOptions{}) {
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		got = append(got, entry)
+	}
+	if ctx.Err() != nil {
+		t.Fatal("the follow ended only when its context did, want it to end at the undecodable message")
+	}
+	if len(got) != 1 || got[0].Sequence != first {
+		t.Errorf("followed %+v, want the event before the undecodable message only", got)
+	}
+	if len(errs) != 1 {
+		t.Fatalf("follow errors %v, want one: the undecodable message ends the follow", errs)
+	}
+	t.Logf("yielded: %v", errs[0])
+	eventually(t, "the follow's consumer to be released", func() bool { return consumers(t, js, stream) == 0 })
+}
+
+func TestFollowReleasesConsumer(t *testing.T) {
+	b, url, stream, prefix := ownerBroker(t)
+	js := jetStream(t, url)
+	subject := prefix + ".journal"
+	if _, err := b.Append(t.Context(), subject, 0, event.Event{ID: "1", Source: "/test", Type: prefix + ".t"}); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), failsafe)
+	defer cancel()
+	for _, err := range b.Follow(ctx, subject, 0, messaging.FollowOptions{}) {
+		if err != nil {
+			t.Fatalf("Follow: %v", err)
+		}
+		if n := consumers(t, js, stream); n != 1 {
+			t.Fatalf("the stream has %d consumers during the follow, want the follow's one", n)
+		}
+		cancel()
+	}
+	eventually(t, "the follow's consumer to be released when its context ends", func() bool { return consumers(t, js, stream) == 0 })
+
+	for _, err := range b.Follow(t.Context(), subject, 0, messaging.FollowOptions{}) {
+		if err != nil {
+			t.Fatalf("Follow: %v", err)
+		}
+		break
+	}
+	eventually(t, "the follow's consumer to be released after the break", func() bool { return consumers(t, js, stream) == 0 })
+}
+
+func TestFollowEndsOnCancelWhileItsStreamIsGone(t *testing.T) {
+	b, url, stream, prefix := ownerBroker(t)
+	js := jetStream(t, url)
+	subject := prefix + ".journal"
+	if _, err := b.Append(t.Context(), subject, 0, event.Event{ID: "1", Source: "/test", Type: prefix + ".t"}); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	got := make(chan error, 16)
+	go func() {
+		defer close(got)
+		for _, err := range b.Follow(ctx, subject, 0, messaging.FollowOptions{}) {
+			got <- err
+		}
+	}()
+	select {
+	case err := <-got:
+		if err != nil {
+			t.Fatalf("Follow: %v", err)
+		}
+	case <-time.After(failsafe):
+		t.Fatal("timed out waiting for the stored event")
+	}
+
+	recreate, err := js.Conn().SubscribeSync("$JS.API.CONSUMER.CREATE." + stream + ".>")
+	if err != nil {
+		t.Fatalf("subscribe to consumer creation: %v", err)
+	}
+	if err := js.Conn().Flush(); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+	dctx, dcancel := context.WithTimeout(t.Context(), failsafe)
+	defer dcancel()
+	if err := js.DeleteStream(dctx, stream); err != nil {
+		t.Fatalf("delete stream %s: %v", stream, err)
+	}
+	if _, err := recreate.NextMsg(failsafe); err != nil {
+		t.Fatalf("the follow's attempt to re-create its consumer: %v", err)
+	}
+
+	cancel()
+	deadline := time.After(failsafe)
+	for {
+		select {
+		case err, ok := <-got:
+			if !ok {
+				return
+			}
+			t.Errorf("the follow yielded %v after its stream was deleted, want nothing", err)
+		case <-deadline:
+			t.Fatal("the follow did not end after its context ended while re-creating its consumer")
+		}
 	}
 }

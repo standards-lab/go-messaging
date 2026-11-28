@@ -327,16 +327,9 @@ func (b *Broker) Read(ctx context.Context, subject string, after uint64) iter.Se
 }
 
 func (b *Broker) read(ctx context.Context, subject string, after uint64, yield func(messaging.Entry, error) bool) error {
-	err := messaging.CheckType(subject)
-	if err == nil {
-		err = b.namespaced("subject", subject)
-	}
+	c, err := b.journal("read", subject)
 	if err != nil {
-		return fmt.Errorf("nats: read %q: %w", subject, err)
-	}
-	c := b.conn.Load()
-	if c == nil {
-		return ErrNotStarted
+		return err
 	}
 	last, err := c.stream.GetLastMsgForSubject(ctx, subject)
 	if errors.Is(err, jetstream.ErrMsgNotFound) {
@@ -348,20 +341,11 @@ func (b *Broker) read(ctx context.Context, subject string, after uint64, yield f
 	if last.Sequence <= after {
 		return nil
 	}
-	cons, err := c.stream.OrderedConsumer(ctx, jetstream.OrderedConsumerConfig{
-		FilterSubjects: []string{subject},
-		DeliverPolicy:  jetstream.DeliverByStartSequencePolicy,
-		OptStartSeq:    after + 1,
-	})
+	msgs, stop, err := c.ordered(ctx, subject, after, false)
 	if err != nil {
 		return fmt.Errorf("nats: read %s: %w", subject, err)
 	}
-	defer release(ctx, c.stream, cons)
-	msgs, err := cons.Messages()
-	if err != nil {
-		return fmt.Errorf("nats: read %s: %w", subject, err)
-	}
-	defer msgs.Stop()
+	defer stop()
 	for {
 		m, err := msgs.Next(jetstream.NextContext(ctx))
 		if err != nil {
@@ -383,6 +367,105 @@ func (b *Broker) read(ctx context.Context, subject string, after uint64, yield f
 			return nil
 		}
 	}
+}
+
+// Follow yields subject's events after the stream sequence after, 0 for
+// all, in sequence order, each with its stream sequence: first those
+// stored, then each as it is stored, until ctx ends; it implements
+// [messaging.Journal.Follow]. It reads through an ordered consumer filtered
+// on subject, which delivers headers only under
+// [messaging.FollowOptions.HeadersOnly], so each event has a nil Data.
+// When the server loses the consumer, as it deletes one idle past its
+// inactive threshold while the loop body blocks, the follow re-creates it
+// after the last event yielded, retrying without limit until ctx ends: a
+// deleted stream never yields an error. When ctx ends the follow ends
+// without an error, whether it is waiting, re-creating its consumer, or
+// still yielding stored events. A message that does not decode yields its
+// error and ends the follow. The consumer is deleted when the follow ends,
+// whether ctx ended, it failed, or it was stopped early.
+//
+// Whether or not the broker is started, Follow yields as its single error
+// a subject that breaks [messaging.CheckType], and a subject outside Prefix
+// as [event.Permanent]; otherwise it yields [ErrNotStarted] before Start.
+func (b *Broker) Follow(ctx context.Context, subject string, after uint64, opts messaging.FollowOptions) iter.Seq2[messaging.Entry, error] {
+	return func(yield func(messaging.Entry, error) bool) {
+		if err := b.follow(ctx, subject, after, opts, yield); err != nil {
+			yield(messaging.Entry{}, err)
+		}
+	}
+}
+
+func (b *Broker) follow(ctx context.Context, subject string, after uint64, opts messaging.FollowOptions, yield func(messaging.Entry, error) bool) error {
+	c, err := b.journal("follow", subject)
+	if err != nil {
+		return err
+	}
+	msgs, stop, err := c.ordered(ctx, subject, after, opts.HeadersOnly)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+		return fmt.Errorf("nats: follow %s: %w", subject, err)
+	}
+	defer stop()
+	defer context.AfterFunc(ctx, msgs.Stop)()
+	for {
+		m, err := msgs.Next(jetstream.NextContext(ctx))
+		if ctx.Err() != nil {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("nats: follow %s: %w", subject, err)
+		}
+		meta, err := m.Metadata()
+		if err != nil {
+			return fmt.Errorf("nats: follow %s: %w", subject, err)
+		}
+		seq := meta.Sequence.Stream
+		e, err := event.Decode(event.Header(m.Headers()), m.Data())
+		if err != nil {
+			return fmt.Errorf("nats: follow %s: message %d: %w", subject, seq, err)
+		}
+		if ctx.Err() != nil || !yield(messaging.Entry{Event: e, Sequence: seq}, nil) {
+			return nil
+		}
+	}
+}
+
+func (b *Broker) journal(op, subject string) (*conn, error) {
+	err := messaging.CheckType(subject)
+	if err == nil {
+		err = b.namespaced("subject", subject)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("nats: %s %q: %w", op, subject, err)
+	}
+	c := b.conn.Load()
+	if c == nil {
+		return nil, ErrNotStarted
+	}
+	return c, nil
+}
+
+func (c *conn) ordered(ctx context.Context, subject string, after uint64, headersOnly bool) (jetstream.MessagesContext, func(), error) {
+	cons, err := c.stream.OrderedConsumer(ctx, jetstream.OrderedConsumerConfig{
+		FilterSubjects: []string{subject},
+		DeliverPolicy:  jetstream.DeliverByStartSequencePolicy,
+		OptStartSeq:    after + 1,
+		HeadersOnly:    headersOnly,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	msgs, err := cons.Messages()
+	if err != nil {
+		release(ctx, c.stream, cons)
+		return nil, nil, err
+	}
+	return msgs, func() {
+		msgs.Stop()
+		release(ctx, c.stream, cons)
+	}, nil
 }
 
 func release(ctx context.Context, s jetstream.Stream, cons jetstream.Consumer) {

@@ -7,7 +7,19 @@ changelog covers this sub-module only; the base module keeps its own.
 
 ## [Unreleased]
 
+### Added
+
+- `Broker.Follow`, which implements `messaging.Journal.Follow`: it yields a subject's events
+  after a sequence, first those stored and then each as it is stored, until its context ends,
+  through an ordered consumer filtered on the subject, headers only under
+  `FollowOptions.HeadersOnly`. A consumer the server loses is re-created after the last event
+  yielded, without limit, so a lost stream ends the follow only when its context does, and
+  without an error. The consumer is deleted when the follow ends.
+
 ### Changed
+
+- The `go-messaging` requirement is replaced by the working tree, for `Journal.Follow`, until
+  go-messaging v0.7.0 is released.
 
 - The `go-core` requirement is v0.14.0, which adds the `sse` package; nothing this module uses
   changes.

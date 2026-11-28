@@ -324,6 +324,12 @@ message that does not decode yields its error and ends the follow, and a subject
 The memory broker wakes every waiting follow on each publish and append, so a follow there waits
 without polling.
 
+On NATS, a follow reads through an ordered consumer that lives on the server. A loop body that
+blocks longer than the consumer's `InactiveThreshold`, 5m by default, lets the server delete the
+consumer, and nats.go re-creates it after the last event yielded: that costs a reset but loses no
+entries. A lost stream never surfaces as an error either: the follow retries the re-creation until
+its context ends, and then ends without one.
+
 ## The work queue
 
 A `messaging.Queue` holds durable jobs apart from the broker's stream: each event enqueued waits
