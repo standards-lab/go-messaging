@@ -41,6 +41,14 @@ func RunJournal[B interface {
 		{"ReadReleasesOnBreak", testReadReleasesOnBreak},
 		{"AppendReachesSubscriptions", testAppendReachesSubscriptions},
 		{"AppendFilterMatchesSubject", testAppendFilterMatchesSubject},
+		{"FollowStoredThenLive", testFollowStoredThenLive},
+		{"FollowAfter", testFollowAfter},
+		{"FollowWaitsOnEmpty", testFollowWaitsOnEmpty},
+		{"FollowHeadersOnly", testFollowHeadersOnly},
+		{"FollowEndsOnCancelWhileWaiting", testFollowEndsOnCancelWhileWaiting},
+		{"FollowEndsOnCancelWhileDelivering", testFollowEndsOnCancelWhileDelivering},
+		{"FollowReleasesOnBreak", testFollowReleasesOnBreak},
+		{"FollowRejectsInvalidSubject", testFollowRejectsInvalidSubject},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) { c.fn(t, newJournal(t)) })
@@ -322,5 +330,233 @@ func testAppendFilterMatchesSubject(t *testing.T, j journal) {
 	eventually(t, d.has("end"), "the last event on the filtered subject")
 	if got, want := d.seen(), []string{"on-subject", "end"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("delivered %v, want %v: the filter matches the subject, not the type", got, want)
+	}
+}
+
+type followed struct {
+	entry messaging.Entry
+	err   error
+}
+
+type follower struct {
+	got    chan followed
+	cancel context.CancelFunc
+}
+
+func follow(t *testing.T, j journal, subject string, after uint64, opts messaging.FollowOptions) *follower {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	f := &follower{got: make(chan followed, 64), cancel: cancel}
+	go func() {
+		defer close(f.got)
+		for entry, err := range j.Follow(ctx, subject, after, opts) {
+			f.got <- followed{entry, err}
+		}
+	}()
+	t.Cleanup(func() {
+		cancel()
+		timeout := time.After(failsafe)
+		for {
+			select {
+			case _, ok := <-f.got:
+				if !ok {
+					return
+				}
+			case <-timeout:
+				t.Error("the follow did not end after its context ended")
+				return
+			}
+		}
+	})
+	return f
+}
+
+func (f *follower) next(t *testing.T) messaging.Entry {
+	t.Helper()
+	select {
+	case r, ok := <-f.got:
+		if !ok {
+			t.Fatal("the follow ended")
+		}
+		if r.err != nil {
+			t.Fatalf("Follow: %v", r.err)
+		}
+		return r.entry
+	case <-time.After(failsafe):
+		t.Fatal("timed out waiting for the follow's next event")
+		return messaging.Entry{}
+	}
+}
+
+func (f *follower) expect(t *testing.T, want ...string) []messaging.Entry {
+	t.Helper()
+	var entries []messaging.Entry
+	for range want {
+		entries = append(entries, f.next(t))
+	}
+	if got := ids(entries); !reflect.DeepEqual(got, want) {
+		t.Fatalf("followed %v, want %v", got, want)
+	}
+	return entries
+}
+
+func (f *follower) ends(t *testing.T) {
+	t.Helper()
+	for {
+		select {
+		case r, ok := <-f.got:
+			if !ok {
+				return
+			}
+			if r.err != nil {
+				t.Errorf("the follow yielded %v after its context ended, want no error", r.err)
+			} else {
+				t.Errorf("the follow yielded %s after its context ended", r.entry.Event.ID)
+			}
+		case <-time.After(failsafe):
+			t.Fatal("the follow did not end after its context ended")
+		}
+	}
+}
+
+func testFollowStoredThenLive(t *testing.T, j journal) {
+	first := appended(t, j, "journal.a", 0, ev("1", "t"))
+	other := appended(t, j, "journal.b", 0, ev("other", "t"))
+	publish(t, j, ev("published", "journal.pub"))
+	second := appended(t, j, "journal.a", first, ev("2", "t"))
+
+	f := follow(t, j, "journal.a", 0, messaging.FollowOptions{})
+	stored := f.expect(t, "1", "2")
+	for i, seq := range []uint64{first, second} {
+		if stored[i].Sequence != seq {
+			t.Errorf("entry %s has sequence %d, want its append's %d", stored[i].Event.ID, stored[i].Sequence, seq)
+		}
+	}
+
+	appended(t, j, "journal.b", other, ev("other-live", "t"))
+	publish(t, j, ev("published-live", "journal.pub"))
+	third := appended(t, j, "journal.a", second, ev("3", "t"))
+	if live := f.expect(t, "3"); live[0].Sequence != third {
+		t.Errorf("the live entry has sequence %d, want its append's %d", live[0].Sequence, third)
+	}
+	appended(t, j, "journal.a", third, ev("4", "t"))
+	f.expect(t, "4")
+}
+
+func testFollowAfter(t *testing.T, j journal) {
+	first := appended(t, j, "journal.a", 0, ev("1", "t"))
+	second := appended(t, j, "journal.a", first, ev("2", "t"))
+	appended(t, j, "journal.a", second, ev("3", "t"))
+	follow(t, j, "journal.a", first, messaging.FollowOptions{}).expect(t, "2", "3")
+}
+
+func testFollowWaitsOnEmpty(t *testing.T, j journal) {
+	first := appended(t, j, "journal.a", 0, ev("1", "t"))
+	empty := follow(t, j, "journal.empty", 0, messaging.FollowOptions{})
+	caughtUp := follow(t, j, "journal.a", first, messaging.FollowOptions{})
+	appended(t, j, "journal.empty", 0, ev("first-on-empty", "t"))
+	appended(t, j, "journal.a", first, ev("2", "t"))
+	empty.expect(t, "first-on-empty")
+	caughtUp.expect(t, "2")
+}
+
+func testFollowHeadersOnly(t *testing.T, j journal) {
+	full := event.Event{
+		ID:              "full",
+		Source:          "/grants",
+		Type:            "lab.grant.approved",
+		Subject:         "grant/42",
+		DataContentType: "application/json",
+		DataSchema:      "https://example.com/schemas/grant.json",
+		Time:            time.Date(2026, 9, 24, 13, 0, 0, 123456789, time.UTC),
+		Data:            []byte(`{"id":42}`),
+		Extensions:      map[string]string{"traceparent": "00-abc-def-01"},
+	}
+	appended(t, j, "journal.a", 0, full)
+
+	whole := follow(t, j, "journal.a", 0, messaging.FollowOptions{}).next(t)
+	if !reflect.DeepEqual(whole.Event, full) {
+		t.Errorf("followed whole:\n got %+v\nwant %+v", whole.Event, full)
+	}
+	headers := follow(t, j, "journal.a", 0, messaging.FollowOptions{HeadersOnly: true}).next(t)
+	want := full
+	want.Data = nil
+	if !reflect.DeepEqual(headers.Event, want) {
+		t.Errorf("followed headers only:\n got %+v\nwant %+v", headers.Event, want)
+	}
+}
+
+func testFollowEndsOnCancelWhileWaiting(t *testing.T, j journal) {
+	appended(t, j, "journal.a", 0, ev("1", "t"))
+	f := follow(t, j, "journal.a", 0, messaging.FollowOptions{})
+	f.expect(t, "1")
+	f.cancel()
+	f.ends(t)
+}
+
+func testFollowEndsOnCancelWhileDelivering(t *testing.T, j journal) {
+	first := appended(t, j, "journal.a", 0, ev("1", "t"))
+	second := appended(t, j, "journal.a", first, ev("2", "t"))
+	appended(t, j, "journal.a", second, ev("3", "t"))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	type outcome struct {
+		ids  []string
+		errs []error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		var o outcome
+		for entry, err := range j.Follow(ctx, "journal.a", 0, messaging.FollowOptions{}) {
+			if err != nil {
+				o.errs = append(o.errs, err)
+				continue
+			}
+			o.ids = append(o.ids, entry.Event.ID)
+			cancel()
+		}
+		done <- o
+	}()
+	select {
+	case o := <-done:
+		if len(o.errs) != 0 {
+			t.Errorf("the follow yielded %v after its context ended, want no error", o.errs)
+		}
+		if want := []string{"1"}; !reflect.DeepEqual(o.ids, want) {
+			t.Errorf("followed %v, want %v: the follow ends when its context does", o.ids, want)
+		}
+	case <-time.After(failsafe):
+		t.Fatal("the follow did not end after its context ended")
+	}
+}
+
+func testFollowReleasesOnBreak(t *testing.T, j journal) {
+	first := appended(t, j, "journal.a", 0, ev("1", "t"))
+	last := appended(t, j, "journal.a", first, ev("2", "t"))
+	for _, err := range j.Follow(context.Background(), "journal.a", 0, messaging.FollowOptions{}) {
+		if err != nil {
+			t.Fatalf("Follow: %v", err)
+		}
+		break
+	}
+	appendedWithin(t, j, "journal.a", last, ev("after", "t"))
+	follow(t, j, "journal.a", 0, messaging.FollowOptions{}).expect(t, "1", "2", "after")
+}
+
+func testFollowRejectsInvalidSubject(t *testing.T, j journal) {
+	for _, bad := range []string{"", "a..b", ".a", "a.", "a.*", "a.>", "a b"} {
+		ctx, cancel := context.WithTimeout(context.Background(), failsafe)
+		var errs []error
+		for _, err := range j.Follow(ctx, bad, 0, messaging.FollowOptions{}) {
+			if err == nil {
+				t.Errorf("Follow of subject %q yielded an entry", bad)
+				continue
+			}
+			errs = append(errs, err)
+		}
+		cancel()
+		if len(errs) != 1 {
+			t.Errorf("Follow of subject %q yielded %d errors, want its one", bad, len(errs))
+		}
 	}
 }

@@ -25,7 +25,8 @@ its provider's.
   `Subscription` and its `Start`, the delivery `Attempt`, the source's `Report`, `Config`, the
   `Runtime` with its `Relay` and `Consume` reactors, the `Setup` whose `Build` builds it, the
   error hook's `Failure` and `Hook`, and the quiesce gate's `Gate`. Its `Journal`, with `Entry`
-  and `ErrConflict`, appends to a subject of the broker's stream and reads the subject back. Its
+  and `ErrConflict`, appends to a subject of the broker's stream, reads the subject back, and
+  follows it as its events are stored, through `Follow` and its `FollowOptions`. Its
   `Queue`, with `Worker` and `DeadLetter`, holds durable jobs apart from the broker's stream
   until one worker of a group acknowledges each or the queue dead-letters it, and
   `Runtime.Work` builds the reactor that runs a worker group's jobs.

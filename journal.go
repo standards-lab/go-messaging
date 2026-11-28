@@ -18,8 +18,18 @@ type Entry struct {
 	Sequence uint64
 }
 
+// FollowOptions shapes what [Journal.Follow] yields. Its zero value yields
+// each event whole, as [Journal.Read] does.
+type FollowOptions struct {
+	// HeadersOnly yields each event with every attribute and extension and
+	// a nil Data, so a follower that decides on an event's type, subject,
+	// or extensions does not carry its payload.
+	HeadersOnly bool
+}
+
 // Journal appends events to subjects the caller names, each append guarded
-// by the subject's last stream sequence, and reads a subject back in order.
+// by the subject's last stream sequence, reads a subject back in order, and
+// follows a subject as its events are stored.
 // It sits beside [Broker], on the same stream: a provider implements both,
 // and an appended event is a message on that stream like a published one.
 type Journal interface {
@@ -50,4 +60,19 @@ type Journal interface {
 	// does not decode yields its error and ends the read. Stopping the
 	// iteration early releases whatever the read holds.
 	Read(ctx context.Context, subject string, after uint64) iter.Seq2[Entry, error]
+	// Follow yields subject's events after the stream sequence after, 0 for
+	// all, in sequence order, each with its stream sequence as Read's are:
+	// first the events already stored, then each event as it is stored,
+	// until ctx ends. It never yields an event on another subject, whether
+	// published or appended on the same stream. A subject with no events,
+	// or none after after, yields nothing and waits. Under
+	// [FollowOptions.HeadersOnly], each event carries every attribute and
+	// extension and a nil Data; with the zero value it is whole.
+	//
+	// When ctx ends, the iteration ends without yielding an error, whether
+	// Follow is waiting for an event or still yielding stored ones.
+	// Stopping the iteration early releases whatever the follow holds. A
+	// message that does not decode yields its error and ends the follow, and
+	// a subject that breaks [CheckType] yields that error as its only one.
+	Follow(ctx context.Context, subject string, after uint64, opts FollowOptions) iter.Seq2[Entry, error]
 }
