@@ -286,11 +286,10 @@ subject an event is on, not its type, so a consumer of appended events names the
 
 ## Following a subject
 
-`Journal.Follow` reads a subject like `Read` and then keeps going: it yields the events already
-stored after a sequence, then each event as it is stored, until its context ends. A worker that
-holds a job fences itself this way: it follows the job's subject from the sequence of the
-`started` event it appended, and stops the work when the job is cancelled or another worker starts
-it again:
+`Journal.Follow` reads a subject like `Read` and then keeps going: it yields the events stored
+after a sequence, then each event as it is stored, until its context ends. A worker that holds a
+job fences itself this way: it follows the job's subject from the sequence of the `started` event
+it appended, and stops the work when the job is cancelled or another worker starts it again:
 
 ```go
 subject := "jobs.job.42" // under the broker's prefix
@@ -309,25 +308,18 @@ for entry, err := range broker.Follow(ctx, subject, startedAt, opts) {
 		return stop(entry) // fenced: cancelled, or a newer worker started the job
 	}
 }
-// the loop ends without an error when ctx ends
 ```
 
-`HeadersOnly` yields each event with every attribute and extension but a nil `Data`, so a
-follower that decides on an event's type does not carry its payload; the zero `FollowOptions`
-yields each event whole, as `Read` does. A follow never yields an event on another subject,
-published or appended, and a subject with nothing after the sequence yields nothing and waits.
-When the context ends, the loop ends without yielding an error, whether the follow was waiting
-or still yielding stored events; breaking out of the loop releases what the follow holds. A
-message that does not decode yields its error and ends the follow, and a subject that breaks
-`messaging.CheckType` yields that error alone.
-
-The memory broker wakes every waiting follow on each publish and append, so a follow there waits
-without polling.
+`HeadersOnly` leaves each event's `Data` nil, so a follower that decides on an event's type does
+not carry its payload; the zero `FollowOptions` yields each event whole, as `Read` does. When the
+context ends, the loop ends without yielding an error, so a caller that needs the reason checks
+`ctx.Err()`. Breaking out of the loop releases what the follow holds. `Journal.Follow`'s
+documentation states the rest of what a follow yields.
 
 On NATS, a follow reads through an ordered consumer that lives on the server. A loop body that
 blocks longer than the consumer's `InactiveThreshold`, 5m by default, lets the server delete the
-consumer, and nats.go re-creates it after the last event yielded: that costs a reset but loses no
-entries. A lost stream never surfaces as an error either: the follow retries the re-creation until
+consumer, and nats.go re-creates it after the last event yielded, at the cost of a reset and with
+no entry lost. A lost stream never surfaces as an error: the follow retries the re-creation until
 its context ends, and then ends without one.
 
 ## The work queue
