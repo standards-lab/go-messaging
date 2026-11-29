@@ -9,14 +9,14 @@ only; the `postgres` and `nats` sub-modules keep their own.
 
 ### Added
 
-- `History`, an interface beside an unchanged `Journal`, which reads the broker's stream across
-  subjects: `Scan` yields the events after and before two stream sequences, on the types
-  `ScanOptions.Types` names or on every subject, in sequence order as `Entry` values, ending at
-  the stream's last message as it stood when the scan began, with `ScanOptions.HeadersOnly`
-  leaving each event's `Data` nil; `Get` returns the event at a sequence, and a sequence the stream
-  does not hold is an error wrapping the new `ErrNotFound`. A type that breaks `CheckType` is the
-  scan's only error, marked `event.Permanent`. A provider that implements `History` adds it; no
-  existing implementer changes.
+- `History`, an interface beside the unchanged `Journal`, which reads the broker's stream across
+  subjects. `Scan` yields, as `Entry` values in sequence order, the events after
+  `ScanOptions.After` and before `ScanOptions.Before`, on the types `ScanOptions.Types` names or
+  on every subject. It stops at the stream's last message as it stood when the scan began, and
+  `ScanOptions.HeadersOnly` leaves each event's `Data` nil. A scan that names a type breaking
+  `CheckType` yields that as its single error, marked `event.Permanent`. `Get` returns the event
+  at a sequence; for a sequence the stream does not hold, it returns an error wrapping the new
+  `ErrNotFound`. A provider adds `History` by implementing it; no existing implementer changes.
 - `memory.Broker.Scan` and `memory.Broker.Get`, and `messagingtest.RunHistory`, the history's
   conformance cases, which the memory broker passes.
 

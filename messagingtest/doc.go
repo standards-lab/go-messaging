@@ -50,15 +50,16 @@
 // appended event reaches the broker's subscriptions, and a type filter
 // matches its subject, not its type.
 //
-// The history's cases prove the scan: the stream's events come back in
-// sequence order and intact, published and appended alike, from every
+// The history's cases prove the scan. A scan returns the stream's events
+// in sequence order and intact, published and appended alike, from every
 // subject or only the types named, after one sequence and before another,
-// ending where the stream stood when the scan began; headers only yields
-// each event without its data; a scan stopped early holds nothing that
-// blocks an append; and a type that breaks [messaging.CheckType] is its one
-// error, marked permanent. They prove the get: a sequence returns its event
-// whole, and one the stream never stored is [messaging.ErrNotFound],
-// naming the sequence.
+// ending where the stream stood when the scan began. A headers-only scan
+// yields each event without its data. A scan stopped early holds nothing
+// that blocks an append. A scan that names a type breaking
+// [messaging.CheckType] yields that as its one error, marked permanent. The
+// get's cases prove that a sequence returns its event whole, and that one
+// the stream never stored fails with [messaging.ErrNotFound], naming the
+// sequence.
 //
 // The queue's cases run each worker's source directly, as its Receive,
 // because a reactor detaches its handlers from the source's cancellation and

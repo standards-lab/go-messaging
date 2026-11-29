@@ -34,8 +34,7 @@
 // which waits on a channel the broker closes, not on a timer. A read, a
 // scan, or a get takes the log as it stands and holds nothing while it
 // yields; the log keeps every event, so a get misses only a sequence it
-// never stored. Nothing
-// persists beyond the process.
+// never stored. Nothing persists beyond the process.
 //
 // A [Queue] is apart from any [Broker]: it keeps its jobs in enqueue order,
 // each on a subject, the queue's own for an enqueued event and a worker's

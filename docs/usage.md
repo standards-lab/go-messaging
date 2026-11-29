@@ -351,17 +351,19 @@ if errors.Is(err, messaging.ErrNotFound) {
 ```
 
 A scan yields each event with its stream sequence, in sequence order, after `After` and before
-`Before`, where a `Before` of 0 sets no bound. It ends at the stream's last message as it stood
-when the scan began, so an event stored during the scan waits for the next one; a later scan after
-the last sequence yielded picks it up. `HeadersOnly` leaves each event's `Data` nil; `Get` always
-returns the event whole. A type that breaks `messaging.CheckType` is the scan's only error, marked
-`event.Permanent`. `History`'s documentation states the rest of what a scan yields.
+`Before`, where a `Before` of 0 sets no bound. It stops at the stream's last message as it stood
+when the scan began, so it does not yield an event stored during the scan; a later scan with
+`After` set to the last sequence yielded picks that event up. `HeadersOnly` leaves each event's
+`Data` nil; `Get` always returns the event whole. A scan that names a type breaking
+`messaging.CheckType` yields that as its single error, marked `event.Permanent`. `History`'s
+documentation states the rest of what a scan yields.
 
-On NATS, a scan reads through one ordered consumer filtered on its types, deleted when the scan
-ends however it ends, and it also refuses, as `event.Permanent`, a type outside the broker's
-`Prefix`. A scan with nothing in its range creates no consumer. `Get` reads the stream's message
-at the sequence, so one deleted, expired by `MaxAge`, or purged is not found. Before `Start`, a
-scan yields `nats.ErrNotStarted` and `Get` returns it.
+On NATS, a scan reads through one ordered consumer filtered on its types and deletes the consumer
+when it ends, whether it reached the end, failed, or was stopped early. It also refuses, as
+`event.Permanent`, a type outside the broker's `Prefix`. A scan with nothing in its range creates
+no consumer. `Get` reads the stream's message at the sequence, so a message deleted, expired by
+`MaxAge`, or purged is not found. Before `Start`, a scan whose types pass those checks yields
+`nats.ErrNotStarted`, and `Get` returns it.
 
 ## The work queue
 
