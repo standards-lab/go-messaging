@@ -1,7 +1,6 @@
-// Package memorytest holds the fixtures the memory package's two test
-// packages share: the one beside its export_test.go hooks and the one in
-// memory/test. It reaches a queue only through [messaging.Queue], so it
-// needs none of those hooks.
+// Package memorytest holds the memory package's shared test fixtures: a
+// worker, a runner for its source on a [messaging.Queue], and the bounded
+// wait every test of it uses.
 //
 // The package exports:
 //
