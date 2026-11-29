@@ -7,6 +7,11 @@ changelog covers this sub-module only; the base module keeps its own.
 
 ## [Unreleased]
 
+### Changed
+
+- The tests sit in the package's `test/` directory as an external test package, the
+  integration suite included; `natstest`'s in `natstest/test/`. No exported API changes.
+
 ## [v0.8.0] - 2026-11-29
 
 ### Added

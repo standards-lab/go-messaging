@@ -7,6 +7,22 @@ only; the `postgres` and `nats` sub-modules keep their own.
 
 ## [Unreleased]
 
+### Changed
+
+- Each package's tests sit in its `test/` directory as an external test package
+  (`<pkg>/test/*_test.go`). The `memory` tests that use the `export_test.go` hooks stay beside
+  it, and the fixtures the `memory` package's two test packages share sit in
+  `internal/memorytest`. No exported API changes.
+- The repository's check runs as step scripts in `scripts/check/` (`go.sh`, `sqlint.sh`,
+  `lints.sh`), which `mise run check` runs in turn.
+- Agent tasks live in `.agent/mise-tasks/`, loaded only by the `agent` profile (`mise.agent.toml`,
+  under `MISE_ENV=agent`): one task per check step, and `test`, `vet`, and `lint`. A person's
+  tasks are `check`, `currency`, `upgrade`, `fmt`, `tidy`, `integration` and its
+  `integration:postgres` and `integration:nats`, `up`, and `down`; `build` is dropped.
+- `currency` and `upgrade` run `scripts/currency.sh`, the script go-ai, go-storage, and blobfs
+  share, in its `report` and `upgrade` modes; `upgrade` also moves the workflows' action pins,
+  image tags, and Dockerfile pins and skips a pin the `HOLDS` list in `mise.toml` names.
+
 ## [v0.8.0] - 2026-11-29
 
 ### Added
