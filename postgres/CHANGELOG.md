@@ -7,6 +7,11 @@ changelog covers this sub-module only; the base module keeps its own.
 
 ## [Unreleased]
 
+### Changed
+
+- The `go-messaging` requirement is v0.8.0, which adds `messaging.History`; the outbox and inbox
+  are unchanged.
+
 ## [v0.6.0] - 2026-11-28
 
 ### Changed

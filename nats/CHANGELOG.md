@@ -7,6 +7,8 @@ changelog covers this sub-module only; the base module keeps its own.
 
 ## [Unreleased]
 
+## [v0.8.0] - 2026-11-29
+
 ### Added
 
 - `Broker.Scan` and `Broker.Get`, which implement `messaging.History`. `Scan` yields the stream's
@@ -22,8 +24,7 @@ changelog covers this sub-module only; the base module keeps its own.
 
 ### Changed
 
-- `go.mod` replaces the `go-messaging` requirement with the repository's working tree until the
-  next go-messaging release, so the module builds against `messaging.History`.
+- The `go-messaging` requirement is v0.8.0, for `messaging.History`.
 
 ## [v0.7.0] - 2026-11-28
 
@@ -166,7 +167,8 @@ changelog covers this sub-module only; the base module keeps its own.
   (`nats:2.15.1-alpine`, JetStream on tmpfs), through `mise run integration:nats`.
 - The module requires `go-messaging` v0.1.0, go-core v0.10.0, and nats.go v1.54.0.
 
-[Unreleased]: https://github.com/standards-lab/go-messaging/compare/nats/v0.7.0...HEAD
+[Unreleased]: https://github.com/standards-lab/go-messaging/compare/nats/v0.8.0...HEAD
+[v0.8.0]: https://github.com/standards-lab/go-messaging/compare/nats/v0.7.0...nats/v0.8.0
 [v0.7.0]: https://github.com/standards-lab/go-messaging/compare/nats/v0.6.0...nats/v0.7.0
 [v0.6.0]: https://github.com/standards-lab/go-messaging/compare/nats/v0.5.0...nats/v0.6.0
 [v0.5.0]: https://github.com/standards-lab/go-messaging/compare/nats/v0.4.0...nats/v0.5.0
