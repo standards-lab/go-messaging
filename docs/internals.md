@@ -232,8 +232,8 @@ testpackage holds every test to an external test package, and each package's tes
 `test/` directory (`tests-and-docs.md`, "The unit tier"), the integration suites included. The one
 exception is `memory/export_test.go`, whose hooks reach what the API can't: a test clock for the
 queue, a lost extension, an undecodable message, and the end of the deduplication window. The
-`memory` tests that use a hook stay beside it, and the fixtures they share with `memory/test`, a
-worker, its receiving source, and the failsafe wait, sit in `internal/memorytest`.
+`memory` tests that use a hook stay beside it. The fixtures they share with `memory/test` sit in
+`internal/memorytest`: a worker, a runner for its source, and the failsafe wait.
 
 `postgres/sqlint.toml` runs from the postgres module's directory. The engine names the native
 forms a standard-tier file may not use, and the sources name the pattern catalogs the statements'

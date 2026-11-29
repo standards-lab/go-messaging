@@ -71,16 +71,17 @@ mise run integration           # both suites, each against its own fresh service
 mise run currency              # report tools, Go, requirements, action pins, image tags, and Dockerfile pins behind their latest, a held one with its reason; writes nothing
 mise run upgrade               # move every trailing pin but a held one to its latest
 mise run fmt                   # format all Go source
-mise run tidy                  # tidy every module
+mise run tidy                  # run go mod tidy in every module
 mise run up                    # start every compose service and wait until each is healthy
 mise run down                  # stop them, discarding their data
 ```
 
-`mise run check` runs the step scripts in `scripts/check/`, and builds each module with the
-workspace off, so each resolves its own pins. Under `MISE_ENV=agent`, which `.claude/settings.json`
-sets, mise loads the agent profile, `mise.agent.toml`, adding `.agent/mise-tasks/`: `check:go`,
-`check:sqlint`, `check:lints`, `test`, `vet`, and `lint`. `mise.toml`'s `HOLDS` lists the held
-pins.
+`mise run check` runs the step scripts in `scripts/check/`: `go.sh`, the Go gates in each module
+with the workspace off, so each resolves its own pins; then `sqlint.sh`; then `lints.sh`. Where
+`MISE_ENV=agent` is set, as `.claude/settings.json` sets it for the agent, mise also loads the agent
+profile, `mise.agent.toml`, which adds the tasks in `.agent/mise-tasks/`: `check:go`,
+`check:sqlint`, and `check:lints`, one per step, and `test`, `vet`, and `lint`, one gate each.
+`mise.toml`'s `HOLDS` lists the held pins.
 
 `compose.yml` runs PostgreSQL on port 5435 and NATS with JetStream on port 4225, clear of the other
 repositories' development ports. `POSTGRES_PORT` and `NATS_PORT` move them, and `MESSAGING_DSN` and
