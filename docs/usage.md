@@ -322,6 +322,49 @@ consumer, and nats.go re-creates it after the last event yielded, at the cost of
 no entry lost. A lost stream never surfaces as an error: the follow retries the re-creation until
 its context ends, and then ends without one.
 
+## Scanning the stream
+
+`messaging.History` reads the broker's stream across subjects, where a `Journal` reads one. A
+service that lists what happened, such as a chat's history tool, scans the stream between two
+sequences, naming the types it wants or none for all of them, and fetches one event whole when a
+reader asks for it:
+
+```go
+opts := messaging.ScanOptions{
+	Types:       []string{"chat.message.sent", "chat.tool.called"}, // empty: every subject
+	After:       cursor,                                           // 0: the stream's beginning
+	HeadersOnly: true,                                             // list without payloads
+}
+
+for entry, err := range broker.Scan(ctx, opts) {
+	if err != nil {
+		return err
+	}
+	list = append(list, summary(entry.Event, entry.Sequence))
+	cursor = entry.Sequence
+}
+
+entry, err := broker.Get(ctx, seq)
+if errors.Is(err, messaging.ErrNotFound) {
+	// the stream never stored seq, or no longer holds it
+}
+```
+
+A scan yields each event with its stream sequence, in sequence order, after `After` and before
+`Before`, where a `Before` of 0 sets no bound. It stops at the stream's last message as it stood
+when the scan began, so it does not yield an event stored during the scan; a later scan with
+`After` set to the last sequence yielded picks that event up. `HeadersOnly` leaves each event's
+`Data` nil; `Get` always returns the event whole. A scan that names a type breaking
+`messaging.CheckType` yields that as its single error, marked `event.Permanent`. `History`'s
+documentation states the rest of what a scan yields.
+
+On NATS, a scan reads through one ordered consumer filtered on its types and deletes the consumer
+when it ends, whether it reached the end, failed, or was stopped early. It also refuses, as
+`event.Permanent`, a type outside the broker's `Prefix`. A scan with nothing in its range creates
+no consumer. `Get` reads the stream's message at the sequence, so a message deleted, expired by
+`MaxAge`, or purged is not found. Before `Start`, a scan whose types pass those checks yields
+`nats.ErrNotStarted`, and `Get` returns it.
+
 ## The work queue
 
 A `messaging.Queue` holds durable jobs apart from the broker's stream: each event enqueued waits

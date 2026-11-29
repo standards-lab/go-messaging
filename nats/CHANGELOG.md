@@ -7,6 +7,24 @@ changelog covers this sub-module only; the base module keeps its own.
 
 ## [Unreleased]
 
+### Added
+
+- `Broker.Scan` and `Broker.Get`, which implement `messaging.History`. `Scan` yields the stream's
+  events between two sequences, on the types it names or on every subject, through one ordered
+  consumer filtered on those types. Under `ScanOptions.HeadersOnly` the consumer delivers headers
+  only. A scan stops at the last message on its types as it stood when the scan began, creates no
+  consumer when nothing is in its range, and deletes its consumer when it ends. It refuses, as
+  `event.Permanent`, a type that breaks `messaging.CheckType` or sits outside `Prefix`. `Get`
+  returns the event at a stream sequence; for a sequence the stream never stored or no longer
+  holds because it was deleted, expired, or purged, it returns an error wrapping
+  `messaging.ErrNotFound`. Before `Start`, a scan whose types pass those checks, and every
+  `Get`, fails with `ErrNotStarted`.
+
+### Changed
+
+- `go.mod` replaces the `go-messaging` requirement with the repository's working tree until the
+  next go-messaging release, so the module builds against `messaging.History`.
+
 ## [v0.7.0] - 2026-11-28
 
 ### Added

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -45,6 +46,7 @@ type conn struct {
 var (
 	_ messaging.Broker  = (*Broker)(nil)
 	_ messaging.Journal = (*Broker)(nil)
+	_ messaging.History = (*Broker)(nil)
 )
 
 // New checks cfg and returns a broker on it, unconnected. It does no I/O.
@@ -341,7 +343,7 @@ func (b *Broker) read(ctx context.Context, subject string, after uint64, yield f
 	if last.Sequence <= after {
 		return nil
 	}
-	msgs, stop, err := c.ordered(ctx, subject, after, false)
+	msgs, stop, err := c.ordered(ctx, []string{subject}, after, false)
 	if err != nil {
 		return fmt.Errorf("nats: read %s: %w", subject, err)
 	}
@@ -401,7 +403,7 @@ func (b *Broker) follow(ctx context.Context, subject string, after uint64, opts 
 	if err != nil {
 		return err
 	}
-	msgs, stop, err := c.ordered(ctx, subject, after, opts.HeadersOnly)
+	msgs, stop, err := c.ordered(ctx, []string{subject}, after, opts.HeadersOnly)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil
@@ -433,6 +435,135 @@ func (b *Broker) follow(ctx context.Context, subject string, after uint64, opts 
 	}
 }
 
+// Scan yields the stream's events after [messaging.ScanOptions.After] and
+// before [messaging.ScanOptions.Before], on the subjects
+// [messaging.ScanOptions.Types] names or on every subject of the stream when
+// it is empty, in sequence order, each with its stream sequence; it
+// implements [messaging.History.Scan]. It looks up the last message on those
+// subjects once, when the iteration begins, and reads through one ordered
+// consumer filtered on them, from the sequence after After, up to that
+// message's sequence or the one before Before, whichever comes first, so an
+// event stored during the scan is not yielded. When that message is removed
+// before the scan reaches it, the scan ends at the last message before it. A
+// scan with nothing in its range creates no consumer. The consumer delivers
+// headers only under [messaging.ScanOptions.HeadersOnly], so each event has
+// a nil Data. A message that does not decode yields its error and ends the
+// scan, and so does ctx's end, before the next event. The consumer is
+// deleted when the scan ends, whether it reached the end, failed, or was
+// stopped early.
+//
+// Whether or not the broker is started, Scan yields as its single error,
+// marked by [event.Permanent], a type that breaks [messaging.CheckType] or
+// is outside Prefix; otherwise it yields [ErrNotStarted] before Start.
+func (b *Broker) Scan(ctx context.Context, opts messaging.ScanOptions) iter.Seq2[messaging.Entry, error] {
+	return func(yield func(messaging.Entry, error) bool) {
+		if err := b.scan(ctx, opts, yield); err != nil {
+			yield(messaging.Entry{}, err)
+		}
+	}
+}
+
+func (b *Broker) scan(ctx context.Context, opts messaging.ScanOptions, yield func(messaging.Entry, error) bool) error {
+	for _, t := range opts.Types {
+		if err := messaging.CheckType(t); err != nil {
+			return event.Permanent(fmt.Errorf("nats: scan: type %q: %w", t, err))
+		}
+		if err := b.namespaced("type", t); err != nil {
+			return fmt.Errorf("nats: scan: %w", err)
+		}
+	}
+	c := b.conn.Load()
+	if c == nil {
+		return ErrNotStarted
+	}
+	subjects := slices.Compact(slices.Sorted(slices.Values(opts.Types)))
+	end, err := c.last(ctx, subjects)
+	if err != nil {
+		return fmt.Errorf("nats: scan: %w", err)
+	}
+	if opts.Before > 0 {
+		end = min(end, opts.Before-1)
+	}
+	if end <= opts.After {
+		return nil
+	}
+	msgs, stop, err := c.ordered(ctx, subjects, opts.After, opts.HeadersOnly)
+	if err != nil {
+		return fmt.Errorf("nats: scan: %w", err)
+	}
+	defer stop()
+	for {
+		m, err := msgs.Next(jetstream.NextContext(ctx))
+		if err == nil {
+			err = ctx.Err()
+		}
+		if err != nil {
+			return fmt.Errorf("nats: scan: %w", err)
+		}
+		meta, err := m.Metadata()
+		if err != nil {
+			return fmt.Errorf("nats: scan: %w", err)
+		}
+		seq := meta.Sequence.Stream
+		if seq > end {
+			return nil
+		}
+		e, err := event.Decode(event.Header(m.Headers()), m.Data())
+		if err != nil {
+			return fmt.Errorf("nats: scan: message %d: %w", seq, err)
+		}
+		if !yield(messaging.Entry{Event: e, Sequence: seq}, nil) || seq == end || meta.NumPending == 0 {
+			return nil
+		}
+	}
+}
+
+func (c *conn) last(ctx context.Context, subjects []string) (uint64, error) {
+	if len(subjects) == 0 {
+		subjects = c.stream.CachedInfo().Config.Subjects
+	}
+	var last uint64
+	for _, subject := range subjects {
+		m, err := c.stream.GetLastMsgForSubject(ctx, subject)
+		if errors.Is(err, jetstream.ErrMsgNotFound) {
+			continue
+		}
+		if err != nil {
+			return 0, fmt.Errorf("the last message on %s: %w", subject, err)
+		}
+		last = max(last, m.Sequence)
+	}
+	return last, nil
+}
+
+// Get returns the whole event at the stream sequence seq; it implements
+// [messaging.History.Get]. A sequence of 0, one the stream never stored,
+// and one it no longer holds, deleted, expired by MaxAge, or purged, fail
+// wrapping [messaging.ErrNotFound], naming seq. A message that does not
+// decode fails with its decode error. Get fails with [ErrNotStarted] before
+// Start.
+func (b *Broker) Get(ctx context.Context, seq uint64) (messaging.Entry, error) {
+	c := b.conn.Load()
+	if c == nil {
+		return messaging.Entry{}, ErrNotStarted
+	}
+	if seq == 0 {
+		return messaging.Entry{}, fmt.Errorf("nats: get %d: %w", seq, messaging.ErrNotFound)
+	}
+	m, err := c.stream.GetMsg(ctx, seq)
+	if errors.Is(err, jetstream.ErrMsgNotFound) {
+		return messaging.Entry{}, fmt.Errorf("nats: get %d: %w", seq, messaging.ErrNotFound)
+	}
+	if err != nil {
+		return messaging.Entry{}, fmt.Errorf("nats: get %d: %w", seq, err)
+	}
+	e, err := event.Decode(event.Header(m.Header), m.Data)
+	if err != nil {
+		return messaging.Entry{}, fmt.Errorf("nats: get %d: %w", seq, err)
+	}
+	return messaging.Entry{Event: e, Sequence: seq}, nil
+}
+
 func (b *Broker) journal(op, subject string) (*conn, error) {
 	err := messaging.CheckType(subject)
 	if err == nil {
@@ -448,9 +579,9 @@ func (b *Broker) journal(op, subject string) (*conn, error) {
 	return c, nil
 }
 
-func (c *conn) ordered(ctx context.Context, subject string, after uint64, headersOnly bool) (jetstream.MessagesContext, func(), error) {
+func (c *conn) ordered(ctx context.Context, subjects []string, after uint64, headersOnly bool) (jetstream.MessagesContext, func(), error) {
 	cons, err := c.stream.OrderedConsumer(ctx, jetstream.OrderedConsumerConfig{
-		FilterSubjects: []string{subject},
+		FilterSubjects: subjects,
 		DeliverPolicy:  jetstream.DeliverByStartSequencePolicy,
 		OptStartSeq:    after + 1,
 		HeadersOnly:    headersOnly,

@@ -7,6 +7,21 @@ only; the `postgres` and `nats` sub-modules keep their own.
 
 ## [Unreleased]
 
+## [v0.8.0] - 2026-11-29
+
+### Added
+
+- `History`, an interface beside the unchanged `Journal`, which reads the broker's stream across
+  subjects. `Scan` yields, as `Entry` values in sequence order, the events after
+  `ScanOptions.After` and before `ScanOptions.Before`, on the types `ScanOptions.Types` names or
+  on every subject. It stops at the stream's last message as it stood when the scan began, and
+  `ScanOptions.HeadersOnly` leaves each event's `Data` nil. A scan that names a type breaking
+  `CheckType` yields that as its single error, marked `event.Permanent`. `Get` returns the event
+  at a sequence; for a sequence the stream does not hold, it returns an error wrapping the new
+  `ErrNotFound`. A provider adds `History` by implementing it; no existing implementer changes.
+- `memory.Broker.Scan` and `memory.Broker.Get`, and `messagingtest.RunHistory`, the history's
+  conformance cases, which the memory broker passes.
+
 ## [v0.7.0] - 2026-11-28
 
 ### Added
@@ -279,7 +294,8 @@ v0.7.0, which make the same change to their own constructors and transactions.
 - The base module depends on the standard library, go-core, and sqlate and sqlate/query, which
   depguard enforces.
 
-[Unreleased]: https://github.com/standards-lab/go-messaging/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/standards-lab/go-messaging/compare/v0.8.0...HEAD
+[v0.8.0]: https://github.com/standards-lab/go-messaging/compare/v0.7.0...v0.8.0
 [v0.7.0]: https://github.com/standards-lab/go-messaging/compare/v0.6.0...v0.7.0
 [v0.6.0]: https://github.com/standards-lab/go-messaging/compare/v0.5.0...v0.6.0
 [v0.5.0]: https://github.com/standards-lab/go-messaging/compare/v0.4.0...v0.5.0
