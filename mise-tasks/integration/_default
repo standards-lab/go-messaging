@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description="Run every module's integration suite in turn, each against a fresh compose service, even after one fails"
+rc=0
+mise run integration:postgres || rc=1
+mise run integration:nats || rc=1
+exit $rc

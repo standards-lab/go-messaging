@@ -68,15 +68,22 @@ mise run check                 # build, vet, format, fix, tidy, test, and lint e
 mise run integration:postgres  # the postgres module's integration suite against a fresh compose PostgreSQL
 mise run integration:nats      # the nats module's integration suite against a fresh compose NATS
 mise run integration           # both suites, each against its own fresh service
-mise run currency              # report requirements, Go, tools, actions, and images behind their latest
-mise run upgrade               # upgrade every module's go directive and requirements, and the tools, to their latest
+mise run currency              # report tools, Go, requirements, action pins, image tags, and Dockerfile pins behind their latest, a held one with its reason; writes nothing
+mise run upgrade               # move every trailing pin but a held one to its latest
+mise run fmt                   # format all Go source
+mise run tidy                  # tidy every module
 mise run up                    # start every compose service and wait until each is healthy
 mise run down                  # stop them, discarding their data
 ```
 
-The check builds each module with the workspace off, so each resolves its own pins. `compose.yml`
-runs PostgreSQL on port 5435 and NATS with JetStream on port 4225, clear of the other repositories'
-development ports. `POSTGRES_PORT` and `NATS_PORT` move them, and `MESSAGING_DSN` and
+`mise run check` runs the step scripts in `scripts/check/`, and builds each module with the
+workspace off, so each resolves its own pins. Under `MISE_ENV=agent`, which `.claude/settings.json`
+sets, mise loads the agent profile, `mise.agent.toml`, adding `.agent/mise-tasks/`: `check:go`,
+`check:sqlint`, `check:lints`, `test`, `vet`, and `lint`. `mise.toml`'s `HOLDS` lists the held
+pins.
+
+`compose.yml` runs PostgreSQL on port 5435 and NATS with JetStream on port 4225, clear of the other
+repositories' development ports. `POSTGRES_PORT` and `NATS_PORT` move them, and `MESSAGING_DSN` and
 `MESSAGING_NATS_URL` in `mise.toml` follow. Each integration task starts only its own service and
 stops it whatever the result. Both services keep their data in tmpfs; the postgres suite gives each
 test its own database, and the nats suite its own stream. CI runs the check on every pull request
