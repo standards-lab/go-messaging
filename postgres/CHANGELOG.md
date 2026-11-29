@@ -9,6 +9,8 @@ changelog covers this sub-module only; the base module keeps its own.
 
 ### Changed
 
+- The tests sit in the package's `test/` directory as an external test package, the
+  integration suite included. No exported API changes.
 - The `go-messaging` requirement is v0.8.0, which adds `messaging.History`; the outbox and inbox
   are unchanged.
 

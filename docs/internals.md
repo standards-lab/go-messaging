@@ -228,6 +228,13 @@ prefix unless it ends in `$`, so each allow entry is anchored, as exactly a path
 it. The longest match wins, so the deny entries keep the sub-modules out of the base despite the
 module's own allow entry.
 
+testpackage holds every test to an external test package, and each package's tests sit in its
+`test/` directory (`tests-and-docs.md`, "The unit tier"), the integration suites included. The one
+exception is `memory/export_test.go`, whose hooks reach what the API can't: a test clock for the
+queue, a lost extension, an undecodable message, and the end of the deduplication window. The
+`memory` tests that use a hook stay beside it, and the fixtures they share with `memory/test`, a
+worker, its receiving source, and the failsafe wait, sit in `internal/memorytest`.
+
 `postgres/sqlint.toml` runs from the postgres module's directory. The engine names the native
 forms a standard-tier file may not use, and the sources name the pattern catalogs the statements'
 includes resolve against: sqlate's own. The base module holds no SQL. The outbox's and the inbox's

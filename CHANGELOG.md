@@ -7,6 +7,13 @@ only; the `postgres` and `nats` sub-modules keep their own.
 
 ## [Unreleased]
 
+### Changed
+
+- Each package's tests sit in its `test/` directory as an external test package
+  (`<pkg>/test/*_test.go`). The `memory` tests that use the `export_test.go` hooks stay beside
+  it, and the fixtures the `memory` package's two test packages share sit in
+  `internal/memorytest`. No exported API changes.
+
 ## [v0.8.0] - 2026-11-29
 
 ### Added
