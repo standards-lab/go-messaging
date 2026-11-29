@@ -7,6 +7,9 @@
 //     constructor, each case as a subtest
 //   - [RunJournal], which runs the journal's cases against brokers that are
 //     also a [messaging.Journal], each case as a subtest
+//   - [RunHistory], which runs the history's cases against brokers that are
+//     also a [messaging.Journal] and a [messaging.History], each case as a
+//     subtest
 //   - [RunQueue], which runs the work queue's cases against queues from a
 //     provider's constructor, each case as a subtest, and [QueueHarness],
 //     the queue under test with the time it runs on, the dead-letter
@@ -46,6 +49,16 @@
 // appends while it follows and receives the event within a deadline. An
 // appended event reaches the broker's subscriptions, and a type filter
 // matches its subject, not its type.
+//
+// The history's cases prove the scan: the stream's events come back in
+// sequence order and intact, published and appended alike, from every
+// subject or only the types named, after one sequence and before another,
+// ending where the stream stood when the scan began; headers only yields
+// each event without its data; a scan stopped early holds nothing that
+// blocks an append; and a type that breaks [messaging.CheckType] is its one
+// error, marked permanent. They prove the get: a sequence returns its event
+// whole, and one the stream never stored is [messaging.ErrNotFound],
+// naming the sequence.
 //
 // The queue's cases run each worker's source directly, as its Receive,
 // because a reactor detaches its handlers from the source's cancellation and

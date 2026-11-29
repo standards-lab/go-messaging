@@ -15,8 +15,8 @@ import (
 	"github.com/standards-lab/go-messaging"
 )
 
-// Broker is an in-memory [messaging.Broker] and [messaging.Journal]. Its
-// zero value is not usable; call [New].
+// Broker is an in-memory [messaging.Broker], [messaging.Journal], and
+// [messaging.History]. Its zero value is not usable; call [New].
 //
 // One mutex guards the log and every consumer, so the consumer's methods
 // never lock; the broker and the sources take mu around them.
@@ -50,6 +50,7 @@ func New() *Broker {
 var (
 	_ messaging.Broker  = (*Broker)(nil)
 	_ messaging.Journal = (*Broker)(nil)
+	_ messaging.History = (*Broker)(nil)
 )
 
 // Publish appends e to the log on its type's subject and wakes every
@@ -178,6 +179,64 @@ func (b *Broker) Follow(ctx context.Context, subject string, after uint64, opts 
 			}
 		}
 	}
+}
+
+// Scan yields the log's events across subjects, as [messaging.History]
+// describes. It takes the log as it stands when the iteration begins, so it
+// holds nothing while it yields. Under [messaging.ScanOptions.HeadersOnly]
+// it decodes each event from its headers alone.
+func (b *Broker) Scan(_ context.Context, opts messaging.ScanOptions) iter.Seq2[messaging.Entry, error] {
+	return func(yield func(messaging.Entry, error) bool) {
+		for _, t := range opts.Types {
+			if err := messaging.CheckType(t); err != nil {
+				yield(messaging.Entry{}, event.Permanent(fmt.Errorf("memory: scan: type %q: %w", t, err)))
+				return
+			}
+		}
+		b.mu.Lock()
+		log := b.log
+		b.mu.Unlock()
+		end := uint64(len(log))
+		if opts.Before > 0 {
+			end = min(end, opts.Before-1)
+		}
+		for i := opts.After; i < end; i++ {
+			m, seq := log[i], i+1
+			if len(opts.Types) > 0 && !slices.Contains(opts.Types, m.subject) {
+				continue
+			}
+			body := m.body
+			if opts.HeadersOnly {
+				body = nil
+			}
+			e, err := event.Decode(m.header, body)
+			if err != nil {
+				yield(messaging.Entry{}, fmt.Errorf("memory: scan: message %d: %w", seq, err))
+				return
+			}
+			if !yield(messaging.Entry{Event: e, Sequence: seq}, nil) {
+				return
+			}
+		}
+	}
+}
+
+// Get returns the whole event at the stream sequence seq, as
+// [messaging.History] describes. The log keeps every event, so only 0 and
+// a sequence past its end are not found.
+func (b *Broker) Get(_ context.Context, seq uint64) (messaging.Entry, error) {
+	b.mu.Lock()
+	log := b.log
+	b.mu.Unlock()
+	if seq == 0 || seq > uint64(len(log)) {
+		return messaging.Entry{}, fmt.Errorf("memory: get %d: %w", seq, messaging.ErrNotFound)
+	}
+	m := log[seq-1]
+	e, err := event.Decode(m.header, m.body)
+	if err != nil {
+		return messaging.Entry{}, fmt.Errorf("memory: get %d: %w", seq, err)
+	}
+	return messaging.Entry{Event: e, Sequence: seq}, nil
 }
 
 func (b *Broker) duplicate(key identity, now time.Time) (uint64, bool) {

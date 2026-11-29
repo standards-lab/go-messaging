@@ -1,7 +1,7 @@
 // Package messaging is the standard tier's broker operations: publishing an
 // event, subscribing to events as a reactor source, appending to, reading
-// back, and following a subject of the broker's stream, and holding durable
-// jobs in a work queue.
+// back, and following a subject of the broker's stream, reading the stream
+// across subjects, and holding durable jobs in a work queue.
 //
 // The package exports:
 //
@@ -15,6 +15,10 @@
 //     [FollowOptions], which shapes what a follow yields; and
 //     [ErrConflict], the error of an append whose expected sequence is not
 //     the subject's last
+//   - [History], which scans the broker's stream across subjects as
+//     [Entry] values and gets one event by its stream sequence;
+//     [ScanOptions], which shapes what a scan yields; and [ErrNotFound],
+//     the error of a get at a sequence the stream does not hold
 //   - [Queue], which holds durable jobs until a worker acknowledges or the
 //     queue dead-letters them; [Worker], a durable group of workers on it,
 //     with [Worker.Validate], [Worker.Normalize], the form a provider
@@ -98,11 +102,11 @@
 //
 // The package imports no broker and no engine: the composition root hands
 // them to [Setup]. A provider, such as the memory package, implements
-// [Broker] and, on the same stream, [Journal], and the messagingtest
-// package holds the conformance suites every provider passes. The outbox and
-// inbox packages run their tables on any engine that supplies the
-// statements; the postgres sub-module is that engine for PostgreSQL, and the
-// nats sub-module is the NATS JetStream provider.
+// [Broker] and, on the same stream, [Journal] and [History], and the
+// messagingtest package holds the conformance suites every provider passes.
+// The outbox and inbox packages run their tables on any engine that supplies
+// the statements; the postgres sub-module is that engine for PostgreSQL, and
+// the nats sub-module is the NATS JetStream provider.
 //
 // The base module depends on the standard library, go-core, and sqlate and
 // its query package, the adjacent library the outbox's and inbox's engine

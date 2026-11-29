@@ -3,13 +3,15 @@
 //
 // The package exports:
 //
-//   - [Broker], a [messaging.Broker] and [messaging.Journal] held in
-//     memory, with [New], which returns an empty one; [Broker.Publish],
-//     which appends an event to its log on its type; [Broker.Subscribe],
-//     which returns a source on a durable consumer; [Broker.Append], which
-//     appends an event on a subject at an expected sequence;
-//     [Broker.Read], which reads a subject's events back; and
-//     [Broker.Follow], which follows a subject's events as they are stored
+//   - [Broker], a [messaging.Broker], [messaging.Journal], and
+//     [messaging.History] held in memory, with [New], which returns an
+//     empty one; [Broker.Publish], which appends an event to its log on
+//     its type; [Broker.Subscribe], which returns a source on a durable
+//     consumer; [Broker.Append], which appends an event on a subject at an
+//     expected sequence; [Broker.Read], which reads a subject's events
+//     back; [Broker.Follow], which follows a subject's events as they are
+//     stored; [Broker.Scan], which reads the log across subjects; and
+//     [Broker.Get], which returns the event at a sequence
 //   - [Queue], a [messaging.Queue] held in memory, with [NewQueue], which
 //     returns an empty one; [Queue.Enqueue], which stores an event as a job;
 //     and [Queue.Subscribe], which returns a source of a worker group's jobs
@@ -29,7 +31,10 @@
 // one window for Publish and Append: a repeated publish is dropped, and a
 // repeated append whose expected sequence matches returns the original
 // event's sequence. Every Publish and Append wakes each waiting follow,
-// which waits on a channel the broker closes, not on a timer. Nothing
+// which waits on a channel the broker closes, not on a timer. A read, a
+// scan, or a get takes the log as it stands and holds nothing while it
+// yields; the log keeps every event, so a get misses only a sequence it
+// never stored. Nothing
 // persists beyond the process.
 //
 // A [Queue] is apart from any [Broker]: it keeps its jobs in enqueue order,

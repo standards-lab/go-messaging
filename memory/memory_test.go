@@ -24,6 +24,10 @@ func TestJournalConformance(t *testing.T) {
 	messagingtest.RunJournal(t, func(*testing.T) *memory.Broker { return memory.New() })
 }
 
+func TestHistoryConformance(t *testing.T) {
+	messagingtest.RunHistory(t, func(*testing.T) *memory.Broker { return memory.New() })
+}
+
 func TestLogNumberedFromOne(t *testing.T) {
 	b := memory.New()
 	ctx := context.Background()
@@ -85,6 +89,36 @@ func TestReadStopsAtUndecodable(t *testing.T) {
 	}
 	if seq, err := b.Append(ctx, "s", 3, event.Event{ID: "4", Source: "/t", Type: "t"}); err != nil || seq != 4 {
 		t.Errorf("Append after the failed read = %d, %v; want 4", seq, err)
+	}
+}
+
+func TestScanStopsAtUndecodable(t *testing.T) {
+	b := memory.New()
+	ctx := context.Background()
+	if _, err := b.Append(ctx, "s", 0, event.Event{ID: "1", Source: "/t", Type: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	b.AppendRaw("s", event.Header{}, []byte("not an event"))
+	if _, err := b.Append(ctx, "s", 2, event.Event{ID: "3", Source: "/t", Type: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	var errs []error
+	for entry, err := range b.Scan(ctx, messaging.ScanOptions{}) {
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		got = append(got, entry.Event.ID)
+	}
+	if want := []string{"1"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("scanned %v, want %v: the scan ends at the undecodable message", got, want)
+	}
+	if len(errs) != 1 {
+		t.Errorf("scan yielded %d errors, want the undecodable message's one", len(errs))
+	}
+	if _, err := b.Get(ctx, 2); err == nil || errors.Is(err, messaging.ErrNotFound) {
+		t.Errorf("Get of the undecodable message = %v, want its decode error", err)
 	}
 }
 
