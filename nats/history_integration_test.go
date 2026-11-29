@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"iter"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -148,19 +149,22 @@ func TestScanEndsWhenTheStreamsLastIsDeleted(t *testing.T) {
 	if err := s.DeleteMsg(ctx, last); err != nil {
 		t.Fatalf("delete %d: %v", last, err)
 	}
-	for _, opts := range []messaging.ScanOptions{{}, {After: first}} {
+	for _, c := range []struct {
+		opts messaging.ScanOptions
+		want []string
+	}{
+		{messaging.ScanOptions{}, []string{"1"}},
+		{messaging.ScanOptions{After: first}, nil},
+	} {
 		var got []string
-		for entry, err := range b.Scan(ctx, opts) {
+		for entry, err := range b.Scan(ctx, c.opts) {
 			if err != nil {
-				t.Fatalf("Scan %+v: %v", opts, err)
+				t.Fatalf("Scan %+v: %v", c.opts, err)
 			}
 			got = append(got, entry.Event.ID)
 		}
-		if opts.After == 0 && (len(got) != 1 || got[0] != "1") {
-			t.Errorf("Scan %+v: %v, want the event before the deleted one", opts, got)
-		}
-		if opts.After != 0 && len(got) != 0 {
-			t.Errorf("Scan %+v: %v, want nothing", opts, got)
+		if !slices.Equal(got, c.want) {
+			t.Errorf("Scan %+v: %v, want %v: the scan ends at the last message before the deleted one", c.opts, got, c.want)
 		}
 	}
 }
