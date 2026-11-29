@@ -302,3 +302,56 @@ func TestFollowRefusesSubjectOutsidePrefix(t *testing.T) {
 		}
 	}
 }
+
+func scanErrs(b *nats.Broker, types ...string) []error {
+	var errs []error
+	for _, err := range b.Scan(context.Background(), messaging.ScanOptions{Types: types}) {
+		errs = append(errs, err)
+	}
+	return errs
+}
+
+func TestScanRejects(t *testing.T) {
+	b := newBroker(t, closedURL(t))
+	for _, typ := range []string{"", "test..a", "test.", "test.*", "test.>", "test.a b"} {
+		errs := scanErrs(b, "test.journal", typ)
+		if len(errs) != 1 || errs[0] == nil || errors.Is(errs[0], nats.ErrNotStarted) {
+			t.Errorf("type %q: Scan yielded %v, want one rejection", typ, errs)
+			continue
+		}
+		if !event.IsPermanent(errs[0]) {
+			t.Errorf("type %q: Scan yielded %v, want a permanent error", typ, errs[0])
+		}
+	}
+	for _, types := range [][]string{nil, {"test.journal"}, {"test.journal", "test.created"}} {
+		if errs := scanErrs(b, types...); len(errs) != 1 || !errors.Is(errs[0], nats.ErrNotStarted) {
+			t.Errorf("Scan of %v yielded %v, want ErrNotStarted alone", types, errs)
+		}
+	}
+}
+
+func TestScanRefusesTypeOutsidePrefix(t *testing.T) {
+	b := newBroker(t, closedURL(t))
+	for _, typ := range []string{"orders.journal", "test", "testing.journal", "other.test.journal"} {
+		errs := scanErrs(b, "test.journal", typ)
+		if len(errs) != 1 || errs[0] == nil || errors.Is(errs[0], nats.ErrNotStarted) {
+			t.Errorf("%s: Scan yielded %v, want one refusal", typ, errs)
+			continue
+		}
+		if !event.IsPermanent(errs[0]) {
+			t.Errorf("%s: Scan yielded %v, want a permanent error", typ, errs[0])
+		}
+		if msg := errs[0].Error(); !strings.Contains(msg, strconv.Quote(typ)) || !strings.Contains(msg, `"test"`) {
+			t.Errorf("%s: Scan yielded %v, want it to name the type and the prefix test", typ, errs[0])
+		}
+	}
+}
+
+func TestGetBeforeStart(t *testing.T) {
+	b := newBroker(t, closedURL(t))
+	for _, seq := range []uint64{0, 1} {
+		if _, err := b.Get(t.Context(), seq); !errors.Is(err, nats.ErrNotStarted) {
+			t.Errorf("Get %d = %v, want ErrNotStarted", seq, err)
+		}
+	}
+}

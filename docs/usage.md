@@ -357,6 +357,12 @@ the last sequence yielded picks it up. `HeadersOnly` leaves each event's `Data` 
 returns the event whole. A type that breaks `messaging.CheckType` is the scan's only error, marked
 `event.Permanent`. `History`'s documentation states the rest of what a scan yields.
 
+On NATS, a scan reads through one ordered consumer filtered on its types, deleted when the scan
+ends however it ends, and it also refuses, as `event.Permanent`, a type outside the broker's
+`Prefix`. A scan with nothing in its range creates no consumer. `Get` reads the stream's message
+at the sequence, so one deleted, expired by `MaxAge`, or purged is not found. Before `Start`, a
+scan yields `nats.ErrNotStarted` and `Get` returns it.
+
 ## The work queue
 
 A `messaging.Queue` holds durable jobs apart from the broker's stream: each event enqueued waits

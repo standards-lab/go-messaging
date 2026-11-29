@@ -10,7 +10,9 @@
 //     stores an event on a subject the caller names, guarded by the
 //     subject's last stream sequence, [Broker.Read], which reads a subject
 //     back in order, and [Broker.Follow], which follows a subject as its
-//     events are stored
+//     events are stored; and a [messaging.History] on the same stream, with
+//     [Broker.Scan], which reads the stream across subjects, and
+//     [Broker.Get], which returns the event at a stream sequence
 //   - [Config], the service's nats block, with [Config.Merge],
 //     [Config.Finalize], and [Config.Validate]; and [DefaultURL], the server
 //     Finalize fills in
@@ -55,12 +57,21 @@
 // which must be under Prefix too; the event's type is unchanged, and a
 // consumer's type filter matches the subject. [Broker.Read] reads such a
 // subject, under Prefix as well, and [Broker.Follow] follows one.
+// [Broker.Scan] reads the subjects its types name, each under Prefix, or
+// every subject of the stream when it names none.
 //
 // # Following
 //
 // [Broker.Follow] reads through an ordered consumer that lives on the server
 // while the follow waits, and re-creates the consumer when the server loses
 // it; its doc states what a follow yields across that loss.
+//
+// # Scanning
+//
+// [Broker.Scan] reads through one ordered consumer filtered on its types, up
+// to the last message on them as it stood when the scan began, and deletes
+// the consumer when the scan ends. [Broker.Get] reads the stream's message
+// at a sequence, so a message deleted, expired, or purged is not found.
 //
 // # Sources
 //
