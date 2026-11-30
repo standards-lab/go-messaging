@@ -9,6 +9,13 @@ only; the `postgres` and `nats` sub-modules keep their own.
 
 ### Changed
 
+- `Journal.Read` and `History.Scan` state what a cancelled read or scan yields: when its context
+  ends, it yields an error wrapping the context's error, once, and ends, yielding no further
+  event. `memory.Broker.Read` and `memory.Broker.Scan` now check their context before each event
+  and obey it; before, they ignored the context and ran to their end. `messagingtest.RunJournal`
+  gains `ReadEndsOnCancel` and `messagingtest.RunHistory` gains `ScanEndsOnCancel`, which a
+  provider passes by obeying the contract.
+
 - Each package's tests sit in its `test/` directory as an external test package
   (`<pkg>/test/*_test.go`). The `memory` tests that use the `export_test.go` hooks stay beside
   it, and the fixtures the `memory` package's two test packages share sit in

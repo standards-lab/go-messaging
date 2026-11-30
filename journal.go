@@ -57,8 +57,9 @@ type Journal interface {
 	// all, in sequence order, ending at subject's last event as it stood
 	// when the read began: an event appended during the read is not
 	// yielded, and a subject with no events yields nothing. A message that
-	// does not decode yields its error and ends the read. Stopping the
-	// iteration early releases whatever the read holds.
+	// does not decode yields its error and ends the read. When ctx ends, the
+	// read yields ctx's error, wrapped, once and ends, yielding no further
+	// event. Stopping the iteration early releases whatever the read holds.
 	Read(ctx context.Context, subject string, after uint64) iter.Seq2[Entry, error]
 	// Follow yields subject's events after the stream sequence after, 0 for
 	// all, in sequence order, each with its stream sequence as Read's are:

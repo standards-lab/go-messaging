@@ -3,6 +3,7 @@ package messagingtest
 import (
 	"context"
 	"errors"
+	"iter"
 	"reflect"
 	"strconv"
 	"strings"
@@ -37,6 +38,7 @@ func RunHistory[B interface {
 		{"ScanEndsAtStart", testScanEndsAtStart},
 		{"ScanHeadersOnly", testScanHeadersOnly},
 		{"ScanReleasesOnBreak", testScanReleasesOnBreak},
+		{"ScanEndsOnCancel", testScanEndsOnCancel},
 		{"ScanRejectsInvalidType", testScanRejectsInvalidType},
 		{"GetEvent", testGetEvent},
 		{"GetMissing", testGetMissing},
@@ -206,6 +208,15 @@ func testScanReleasesOnBreak(t *testing.T, h history) {
 	if got, want := ids(scan(t, h, messaging.ScanOptions{})), []string{"1", "2", "after"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("the scan after the break: %v, want %v", got, want)
 	}
+}
+
+func testScanEndsOnCancel(t *testing.T, h history) {
+	first := appended(t, h, "journal.a", 0, ev("1", "t"))
+	appended(t, h, "journal.b", 0, ev("2", "t"))
+	appended(t, h, "journal.a", first, ev("3", "t"))
+	endsOnCancel(t, "scan", func(ctx context.Context) iter.Seq2[messaging.Entry, error] {
+		return h.Scan(ctx, messaging.ScanOptions{})
+	})
 }
 
 func testScanRejectsInvalidType(t *testing.T, h history) {

@@ -311,11 +311,12 @@ func wrongLastSequence(err error) bool {
 // the iteration begins, and reads through an ordered consumer filtered on
 // subject up to that message's sequence, so an event stored during the
 // read is not yielded. When that message is removed before the read reaches
-// it, the read ends at the subject's last message before it. A subject with no message, or whose last sequence is
-// at or before after, yields nothing and creates no consumer. A message that
-// does not decode yields its error and ends the read. The consumer is
-// deleted when the read ends, whether it reached the end, failed, or was
-// stopped early.
+// it, the read ends at the subject's last message before it. A subject with
+// no message, or whose last sequence is at or before after, yields nothing
+// and creates no consumer. A message that does not decode yields its error
+// and ends the read, and so does ctx's end, before the next event. The
+// consumer is deleted when the read ends, whether it reached the end,
+// failed, or was stopped early.
 //
 // Whether or not the broker is started, Read yields as its single error a
 // subject that breaks [messaging.CheckType], and a subject outside Prefix
@@ -350,6 +351,9 @@ func (b *Broker) read(ctx context.Context, subject string, after uint64, yield f
 	defer stop()
 	for {
 		m, err := msgs.Next(jetstream.NextContext(ctx))
+		if err == nil {
+			err = ctx.Err()
+		}
 		if err != nil {
 			return fmt.Errorf("nats: read %s: %w", subject, err)
 		}

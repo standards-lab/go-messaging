@@ -43,8 +43,9 @@ type History interface {
 	//
 	// A type that breaks [CheckType] is the scan's only error, marked by
 	// [event.Permanent]. A message that does not decode yields its error and
-	// ends the scan. Stopping the iteration early releases whatever the
-	// scan holds.
+	// ends the scan. When ctx ends, the scan yields ctx's error, wrapped,
+	// once and ends, yielding no further event. Stopping the iteration early
+	// releases whatever the scan holds.
 	Scan(ctx context.Context, opts ScanOptions) iter.Seq2[Entry, error]
 	// Get returns the whole event at the stream sequence seq. A sequence
 	// the stream never stored, or no longer holds, fails with an error

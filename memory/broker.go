@@ -111,8 +111,9 @@ func (b *Broker) Append(_ context.Context, subject string, expect uint64, e even
 
 // Read returns subject's events after the stream sequence after, as
 // [messaging.Journal] describes. Each iteration takes the log as it stands
-// when it begins, so it holds nothing while it yields.
-func (b *Broker) Read(_ context.Context, subject string, after uint64) iter.Seq2[messaging.Entry, error] {
+// when it begins, so it holds nothing while it yields. It checks ctx before
+// each event and, once ctx has ended, yields ctx's error and ends.
+func (b *Broker) Read(ctx context.Context, subject string, after uint64) iter.Seq2[messaging.Entry, error] {
 	return func(yield func(messaging.Entry, error) bool) {
 		b.mu.Lock()
 		log := b.log
@@ -121,6 +122,10 @@ func (b *Broker) Read(_ context.Context, subject string, after uint64) iter.Seq2
 			m, seq := log[i], i+1
 			if m.subject != subject {
 				continue
+			}
+			if err := ctx.Err(); err != nil {
+				yield(messaging.Entry{}, fmt.Errorf("memory: read %q: %w", subject, err))
+				return
 			}
 			e, err := event.Decode(m.header, m.body)
 			if err != nil {
@@ -183,9 +188,11 @@ func (b *Broker) Follow(ctx context.Context, subject string, after uint64, opts 
 
 // Scan yields the log's events across subjects, as [messaging.History]
 // describes. It takes the log as it stands when the iteration begins, so it
-// holds nothing while it yields. Under [messaging.ScanOptions.HeadersOnly]
-// it decodes each event from its headers alone.
-func (b *Broker) Scan(_ context.Context, opts messaging.ScanOptions) iter.Seq2[messaging.Entry, error] {
+// holds nothing while it yields. It checks ctx before each event and, once
+// ctx has ended, yields ctx's error and ends. Under
+// [messaging.ScanOptions.HeadersOnly] it decodes each event from its headers
+// alone.
+func (b *Broker) Scan(ctx context.Context, opts messaging.ScanOptions) iter.Seq2[messaging.Entry, error] {
 	return func(yield func(messaging.Entry, error) bool) {
 		for _, t := range opts.Types {
 			if err := messaging.CheckType(t); err != nil {
@@ -204,6 +211,10 @@ func (b *Broker) Scan(_ context.Context, opts messaging.ScanOptions) iter.Seq2[m
 			m, seq := log[i], i+1
 			if len(opts.Types) > 0 && !slices.Contains(opts.Types, m.subject) {
 				continue
+			}
+			if err := ctx.Err(); err != nil {
+				yield(messaging.Entry{}, fmt.Errorf("memory: scan: %w", err))
+				return
 			}
 			body := m.body
 			if opts.HeadersOnly {

@@ -9,6 +9,13 @@ changelog covers this sub-module only; the base module keeps its own.
 
 ### Changed
 
+- `Broker.Read` checks its context after each message and, once the context has ended, yields
+  an error wrapping the context's error and ends, as `Broker.Scan` already did; before, a
+  cancelled read could run to its end silently on the messages its consumer had buffered. It
+  passes the new `ReadEndsOnCancel` and `ScanEndsOnCancel` conformance cases.
+- `go.mod` replaces the `go-messaging` requirement with the repository's working tree until the
+  next go-messaging release, so the integration suite runs the new conformance cases.
+
 - The tests sit in the package's `test/` directory as an external test package, the
   integration suite included; `natstest`'s in `natstest/test/`. No exported API changes.
 

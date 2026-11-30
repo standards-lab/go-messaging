@@ -275,7 +275,8 @@ Its source and id identify it, so the retry returns the stored event's sequence 
 conflict, unless another event has been appended after it; then the retry conflicts, and the
 service reads the subject again and finds its event among the new ones. A read ends at the
 subject's last event as it stood when the read began, so an event appended during the read waits
-for the next read.
+for the next read. When the read's context ends, the read yields an error wrapping the context's
+error, once, and ends without another event, so the loops above return it.
 
 An appended subject must sit under the broker's `Prefix`, which the stream captures; the NATS
 broker refuses one outside it as `event.Permanent`. A root kept on a separate stream needs a
@@ -312,8 +313,8 @@ for entry, err := range broker.Follow(ctx, subject, startedAt, opts) {
 
 `HeadersOnly` leaves each event's `Data` nil, so a follower that decides on an event's type does
 not carry its payload; the zero `FollowOptions` yields each event whole, as `Read` does. When the
-context ends, the loop ends without yielding an error, so a caller that needs the reason checks
-`ctx.Err()`. Breaking out of the loop releases what the follow holds. `Journal.Follow`'s
+context ends, the loop ends without yielding an error, unlike a read's or a scan's, so a caller
+that needs the reason checks `ctx.Err()`. Breaking out of the loop releases what the follow holds. `Journal.Follow`'s
 documentation states the rest of what a follow yields.
 
 On NATS, a follow reads through an ordered consumer that lives on the server. A loop body that
@@ -355,8 +356,9 @@ A scan yields each event with its stream sequence, in sequence order, after `Aft
 when the scan began, so it does not yield an event stored during the scan; a later scan with
 `After` set to the last sequence yielded picks that event up. `HeadersOnly` leaves each event's
 `Data` nil; `Get` always returns the event whole. A scan that names a type breaking
-`messaging.CheckType` yields that as its single error, marked `event.Permanent`. `History`'s
-documentation states the rest of what a scan yields.
+`messaging.CheckType` yields that as its single error, marked `event.Permanent`. When the scan's
+context ends, the scan yields an error wrapping the context's error, once, and ends without
+another event. `History`'s documentation states the rest of what a scan yields.
 
 On NATS, a scan reads through one ordered consumer filtered on its types and deletes the consumer
 when it ends, whether it reached the end, failed, or was stopped early. It also refuses, as

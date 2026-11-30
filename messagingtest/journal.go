@@ -3,6 +3,7 @@ package messagingtest
 import (
 	"context"
 	"errors"
+	"iter"
 	"reflect"
 	"strconv"
 	"strings"
@@ -39,6 +40,7 @@ func RunJournal[B interface {
 		{"ReadInOrder", testReadInOrder},
 		{"ReadEndsAtStart", testReadEndsAtStart},
 		{"ReadReleasesOnBreak", testReadReleasesOnBreak},
+		{"ReadEndsOnCancel", testReadEndsOnCancel},
 		{"AppendReachesSubscriptions", testAppendReachesSubscriptions},
 		{"AppendFilterMatchesSubject", testAppendFilterMatchesSubject},
 		{"FollowStoredThenLive", testFollowStoredThenLive},
@@ -306,6 +308,41 @@ func testReadReleasesOnBreak(t *testing.T, j journal) {
 	if got, want := ids(read(t, j, "journal.a", 0)), []string{"1", "2", "after"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("the read after the break: %v, want %v", got, want)
 	}
+}
+
+func endsOnCancel(t *testing.T, what string, entries func(context.Context) iter.Seq2[messaging.Entry, error]) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var got []string
+	var errs []error
+	for entry, err := range entries(ctx) {
+		if err != nil {
+			got = append(got, "error")
+			errs = append(errs, err)
+			continue
+		}
+		got = append(got, entry.Event.ID)
+		cancel()
+	}
+	if want := []string{"1", "error"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the %s cancelled after its first event yielded %v, want %v: its context's error once, then nothing", what, got, want)
+	}
+	for _, err := range errs {
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("the cancelled %s yielded %v, want its context's error", what, err)
+		}
+	}
+}
+
+func testReadEndsOnCancel(t *testing.T, j journal) {
+	var last uint64
+	for _, id := range []string{"1", "2", "3"} {
+		last = appended(t, j, "journal.a", last, ev(id, "t"))
+	}
+	endsOnCancel(t, "read", func(ctx context.Context) iter.Seq2[messaging.Entry, error] {
+		return j.Read(ctx, "journal.a", 0)
+	})
 }
 
 func testAppendReachesSubscriptions(t *testing.T, j journal) {
