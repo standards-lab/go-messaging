@@ -111,8 +111,9 @@ func (b *Broker) Append(_ context.Context, subject string, expect uint64, e even
 
 // Read returns subject's events after the stream sequence after, as
 // [messaging.Journal] describes. Each iteration takes the log as it stands
-// when it begins, so it holds nothing while it yields.
-func (b *Broker) Read(_ context.Context, subject string, after uint64) iter.Seq2[messaging.Entry, error] {
+// when it begins, so it holds nothing while it yields. It checks ctx before
+// each event and, once ctx has ended, yields ctx's error and ends.
+func (b *Broker) Read(ctx context.Context, subject string, after uint64) iter.Seq2[messaging.Entry, error] {
 	return func(yield func(messaging.Entry, error) bool) {
 		b.mu.Lock()
 		log := b.log
@@ -121,6 +122,10 @@ func (b *Broker) Read(_ context.Context, subject string, after uint64) iter.Seq2
 			m, seq := log[i], i+1
 			if m.subject != subject {
 				continue
+			}
+			if err := ctx.Err(); err != nil {
+				yield(messaging.Entry{}, fmt.Errorf("memory: read %q: %w", subject, err))
+				return
 			}
 			e, err := event.Decode(m.header, m.body)
 			if err != nil {
@@ -146,46 +151,73 @@ func (b *Broker) Follow(ctx context.Context, subject string, after uint64, opts 
 			yield(messaging.Entry{}, fmt.Errorf("memory: follow %q: subject: %w", subject, err))
 			return
 		}
-		next := after
-		for {
-			b.mu.Lock()
-			log, wake := b.log, b.wake
-			b.mu.Unlock()
-			for ; next < uint64(len(log)); next++ {
-				m, seq := log[next], next+1
-				if m.subject != subject {
-					continue
-				}
-				if ctx.Err() != nil {
-					return
-				}
-				body := m.body
-				if opts.HeadersOnly {
-					body = nil
-				}
-				e, err := event.Decode(m.header, body)
-				if err != nil {
-					yield(messaging.Entry{}, fmt.Errorf("memory: follow %q: message %d: %w", subject, seq, err))
-					return
-				}
-				if !yield(messaging.Entry{Event: e, Sequence: seq}, nil) {
-					return
-				}
-			}
-			select {
-			case <-ctx.Done():
+		b.follow(ctx, after, opts.HeadersOnly, func(m message) bool { return m.subject == subject }, fmt.Sprintf("follow %q", subject), yield)
+	}
+}
+
+// FollowStream yields the log's events across subjects, as
+// [messaging.History] describes. It follows the log as [Broker.Follow]
+// does, on the subjects [messaging.StreamFollowOptions.Types] names or on
+// every subject when it is empty: it yields what the log holds past the
+// last event yielded and, with no more, waits for the next Publish or
+// Append to wake it, holding nothing while it yields or waits. Under
+// [messaging.StreamFollowOptions.HeadersOnly] it decodes each event from its
+// headers alone.
+func (b *Broker) FollowStream(ctx context.Context, opts messaging.StreamFollowOptions) iter.Seq2[messaging.Entry, error] {
+	return func(yield func(messaging.Entry, error) bool) {
+		for _, t := range opts.Types {
+			if err := messaging.CheckType(t); err != nil {
+				yield(messaging.Entry{}, event.Permanent(fmt.Errorf("memory: follow stream: type %q: %w", t, err)))
 				return
-			case <-wake:
 			}
+		}
+		match := func(m message) bool { return len(opts.Types) == 0 || slices.Contains(opts.Types, m.subject) }
+		b.follow(ctx, opts.After, opts.HeadersOnly, match, "follow stream", yield)
+	}
+}
+
+func (b *Broker) follow(ctx context.Context, after uint64, headersOnly bool, match func(message) bool, op string, yield func(messaging.Entry, error) bool) {
+	next := after
+	for {
+		b.mu.Lock()
+		log, wake := b.log, b.wake
+		b.mu.Unlock()
+		for ; next < uint64(len(log)); next++ {
+			m, seq := log[next], next+1
+			if !match(m) {
+				continue
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			body := m.body
+			if headersOnly {
+				body = nil
+			}
+			e, err := event.Decode(m.header, body)
+			if err != nil {
+				yield(messaging.Entry{}, fmt.Errorf("memory: %s: message %d: %w", op, seq, err))
+				return
+			}
+			if !yield(messaging.Entry{Event: e, Sequence: seq}, nil) {
+				return
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-wake:
 		}
 	}
 }
 
 // Scan yields the log's events across subjects, as [messaging.History]
 // describes. It takes the log as it stands when the iteration begins, so it
-// holds nothing while it yields. Under [messaging.ScanOptions.HeadersOnly]
-// it decodes each event from its headers alone.
-func (b *Broker) Scan(_ context.Context, opts messaging.ScanOptions) iter.Seq2[messaging.Entry, error] {
+// holds nothing while it yields. It checks ctx before each event and, once
+// ctx has ended, yields ctx's error and ends. Under
+// [messaging.ScanOptions.HeadersOnly] it decodes each event from its headers
+// alone.
+func (b *Broker) Scan(ctx context.Context, opts messaging.ScanOptions) iter.Seq2[messaging.Entry, error] {
 	return func(yield func(messaging.Entry, error) bool) {
 		for _, t := range opts.Types {
 			if err := messaging.CheckType(t); err != nil {
@@ -204,6 +236,10 @@ func (b *Broker) Scan(_ context.Context, opts messaging.ScanOptions) iter.Seq2[m
 			m, seq := log[i], i+1
 			if len(opts.Types) > 0 && !slices.Contains(opts.Types, m.subject) {
 				continue
+			}
+			if err := ctx.Err(); err != nil {
+				yield(messaging.Entry{}, fmt.Errorf("memory: scan: %w", err))
+				return
 			}
 			body := m.body
 			if opts.HeadersOnly {

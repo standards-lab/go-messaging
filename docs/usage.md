@@ -275,7 +275,8 @@ Its source and id identify it, so the retry returns the stored event's sequence 
 conflict, unless another event has been appended after it; then the retry conflicts, and the
 service reads the subject again and finds its event among the new ones. A read ends at the
 subject's last event as it stood when the read began, so an event appended during the read waits
-for the next read.
+for the next read. When the read's context ends, the read yields an error wrapping the context's
+error, once, and ends without another event, so the loops above return it.
 
 An appended subject must sit under the broker's `Prefix`, which the stream captures; the NATS
 broker refuses one outside it as `event.Permanent`. A root kept on a separate stream needs a
@@ -312,9 +313,9 @@ for entry, err := range broker.Follow(ctx, subject, startedAt, opts) {
 
 `HeadersOnly` leaves each event's `Data` nil, so a follower that decides on an event's type does
 not carry its payload; the zero `FollowOptions` yields each event whole, as `Read` does. When the
-context ends, the loop ends without yielding an error, so a caller that needs the reason checks
-`ctx.Err()`. Breaking out of the loop releases what the follow holds. `Journal.Follow`'s
-documentation states the rest of what a follow yields.
+context ends, the loop ends without yielding an error, unlike a read's or a scan's, so a caller
+that needs the reason checks `ctx.Err()`. Breaking out of the loop releases what the follow
+holds. `Journal.Follow`'s documentation states the rest of what a follow yields.
 
 On NATS, a follow reads through an ordered consumer that lives on the server. A loop body that
 blocks longer than the consumer's `InactiveThreshold`, 5m by default, lets the server delete the
@@ -355,15 +356,55 @@ A scan yields each event with its stream sequence, in sequence order, after `Aft
 when the scan began, so it does not yield an event stored during the scan; a later scan with
 `After` set to the last sequence yielded picks that event up. `HeadersOnly` leaves each event's
 `Data` nil; `Get` always returns the event whole. A scan that names a type breaking
-`messaging.CheckType` yields that as its single error, marked `event.Permanent`. `History`'s
-documentation states the rest of what a scan yields.
+`messaging.CheckType` yields that as its single error, marked `event.Permanent`. When the scan's
+context ends, the scan yields an error wrapping the context's error, once, and ends without
+another event. `History`'s documentation states the rest of what a scan yields.
 
 On NATS, a scan reads through one ordered consumer filtered on its types and deletes the consumer
-when it ends, whether it reached the end, failed, or was stopped early. It also refuses, as
-`event.Permanent`, a type outside the broker's `Prefix`. A scan with nothing in its range creates
-no consumer. `Get` reads the stream's message at the sequence, so a message deleted, expired by
-`MaxAge`, or purged is not found. Before `Start`, a scan whose types pass those checks yields
-`nats.ErrNotStarted`, and `Get` returns it.
+when it ends, whether it reached the end, failed, or was stopped early. A scan that names no types
+reads every subject under the broker's `Prefix`, `<prefix>.>`, and nothing else, even on a stream
+whose subjects are wider. It also refuses, as `event.Permanent`, a type outside the broker's
+`Prefix`. A scan with nothing in its range creates no consumer. `Get` reads the stream's message
+at the sequence, so a message deleted, expired by `MaxAge`, or purged is not found. Before
+`Start`, a scan whose types pass those checks yields `nats.ErrNotStarted`, and `Get` returns it.
+
+## Following the stream
+
+`History.FollowStream` follows the stream across subjects as `Journal.Follow` follows one subject:
+it yields the events stored after `After`, then each event as it is stored, published or appended
+alike, until its context ends. A service that keeps a live view of what happens, such as a
+chat's activity feed, follows the stream from its cursor, the last sequence it handled:
+
+```go
+opts := messaging.StreamFollowOptions{
+	Types:       []string{"chat.message.sent", "chat.tool.called"}, // empty: every subject
+	After:       cursor,                                           // 0: the stream's beginning
+	HeadersOnly: true,                                             // follow without payloads
+}
+
+for entry, err := range broker.FollowStream(ctx, opts) {
+	if err != nil {
+		return err
+	}
+	feed.Push(summary(entry.Event, entry.Sequence))
+}
+```
+
+A stream follow yields each event with its stream sequence, in sequence order, only on the types
+it names, or on every subject when it names none, and waits when nothing on those subjects is past
+`After`. `HeadersOnly` leaves each event's `Data` nil; the zero value yields each event whole.
+When the context ends, the loop ends without yielding an error, as a subject's follow does, so a
+caller that needs the reason checks `ctx.Err()`. Breaking out of the loop releases what the
+follow holds. A follow that names a type breaking `messaging.CheckType` yields that as its single
+error, marked `event.Permanent`. `History`'s documentation states the rest of what a stream follow
+yields.
+
+On NATS, a stream follow reads through one ordered consumer filtered on its types, or on
+`<prefix>.>` when it names none, so it never yields an event outside the broker's `Prefix`. When
+the server deletes the consumer, the follow re-creates it after the last event yielded, as a
+subject's follow does, and it deletes the consumer when it ends. It refuses, as `event.Permanent`,
+a type outside the broker's `Prefix`. Before `Start`, a stream follow whose types pass those checks
+yields `nats.ErrNotStarted`.
 
 ## The work queue
 

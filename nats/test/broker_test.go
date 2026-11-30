@@ -347,6 +347,53 @@ func TestScanRefusesTypeOutsidePrefix(t *testing.T) {
 	}
 }
 
+func followStreamErrs(t *testing.T, b *nats.Broker, types ...string) []error {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var errs []error
+	for _, err := range b.FollowStream(ctx, messaging.StreamFollowOptions{Types: types}) {
+		errs = append(errs, err)
+	}
+	return errs
+}
+
+func TestFollowStreamRejects(t *testing.T) {
+	b := newBroker(t, closedURL(t))
+	for _, typ := range []string{"", "test..a", "test.", "test.*", "test.>", "test.a b"} {
+		errs := followStreamErrs(t, b, "test.journal", typ)
+		if len(errs) != 1 || errs[0] == nil || errors.Is(errs[0], nats.ErrNotStarted) {
+			t.Errorf("type %q: FollowStream yielded %v, want one rejection", typ, errs)
+			continue
+		}
+		if !event.IsPermanent(errs[0]) {
+			t.Errorf("type %q: FollowStream yielded %v, want a permanent error", typ, errs[0])
+		}
+	}
+	for _, types := range [][]string{nil, {"test.journal"}, {"test.journal", "test.created"}} {
+		if errs := followStreamErrs(t, b, types...); len(errs) != 1 || !errors.Is(errs[0], nats.ErrNotStarted) {
+			t.Errorf("FollowStream of %v yielded %v, want ErrNotStarted alone", types, errs)
+		}
+	}
+}
+
+func TestFollowStreamRefusesTypeOutsidePrefix(t *testing.T) {
+	b := newBroker(t, closedURL(t))
+	for _, typ := range []string{"orders.journal", "test", "testing.journal", "other.test.journal"} {
+		errs := followStreamErrs(t, b, "test.journal", typ)
+		if len(errs) != 1 || errs[0] == nil || errors.Is(errs[0], nats.ErrNotStarted) {
+			t.Errorf("%s: FollowStream yielded %v, want one refusal", typ, errs)
+			continue
+		}
+		if !event.IsPermanent(errs[0]) {
+			t.Errorf("%s: FollowStream yielded %v, want a permanent error", typ, errs[0])
+		}
+		if msg := errs[0].Error(); !strings.Contains(msg, strconv.Quote(typ)) || !strings.Contains(msg, `"test"`) {
+			t.Errorf("%s: FollowStream yielded %v, want it to name the type and the prefix test", typ, errs[0])
+		}
+	}
+}
+
 func TestGetBeforeStart(t *testing.T) {
 	b := newBroker(t, closedURL(t))
 	for _, seq := range []uint64{0, 1} {

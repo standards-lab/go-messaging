@@ -311,11 +311,12 @@ func wrongLastSequence(err error) bool {
 // the iteration begins, and reads through an ordered consumer filtered on
 // subject up to that message's sequence, so an event stored during the
 // read is not yielded. When that message is removed before the read reaches
-// it, the read ends at the subject's last message before it. A subject with no message, or whose last sequence is
-// at or before after, yields nothing and creates no consumer. A message that
-// does not decode yields its error and ends the read. The consumer is
-// deleted when the read ends, whether it reached the end, failed, or was
-// stopped early.
+// it, the read ends at the subject's last message before it. A subject with
+// no message, or whose last sequence is at or before after, yields nothing
+// and creates no consumer. A message that does not decode yields its error
+// and ends the read. When ctx ends, the read yields ctx's error, wrapped,
+// once and ends, before the next event. The consumer is deleted when the
+// read ends, whether it reached the end, failed, or was stopped early.
 //
 // Whether or not the broker is started, Read yields as its single error a
 // subject that breaks [messaging.CheckType], and a subject outside Prefix
@@ -350,6 +351,9 @@ func (b *Broker) read(ctx context.Context, subject string, after uint64, yield f
 	defer stop()
 	for {
 		m, err := msgs.Next(jetstream.NextContext(ctx))
+		if err == nil {
+			err = ctx.Err()
+		}
 		if err != nil {
 			return fmt.Errorf("nats: read %s: %w", subject, err)
 		}
@@ -403,12 +407,53 @@ func (b *Broker) follow(ctx context.Context, subject string, after uint64, opts 
 	if err != nil {
 		return err
 	}
-	msgs, stop, err := c.ordered(ctx, []string{subject}, after, opts.HeadersOnly)
+	return c.follow(ctx, "follow "+subject, []string{subject}, after, opts.HeadersOnly, yield)
+}
+
+// FollowStream yields the stream's events after
+// [messaging.StreamFollowOptions.After], on the subjects
+// [messaging.StreamFollowOptions.Types] names or on Prefix.> when it is
+// empty, in sequence order, each with its stream sequence: first those
+// stored, then each as it is stored, until ctx ends; it implements
+// [messaging.History.FollowStream]. A stream whose subjects are wider than
+// Prefix.> yields only the events under Prefix. It reads through one ordered
+// consumer filtered on those subjects, which delivers headers only under
+// [messaging.StreamFollowOptions.HeadersOnly], so each event has a nil Data.
+// It re-creates a lost consumer as [Broker.Follow] does, after the last
+// event yielded, so no event is lost or repeated, retrying without limit
+// until ctx ends: a deleted stream never yields an error. When ctx ends the
+// follow ends without an error, whether it is waiting, re-creating its
+// consumer, or still yielding stored events. A message that does not decode
+// yields its error and ends the follow. The consumer is deleted when the
+// follow ends, whether ctx ended, it failed, or it was stopped early.
+//
+// Whether or not the broker is started, FollowStream yields as its single
+// error, marked by [event.Permanent], a type that breaks
+// [messaging.CheckType] or is outside Prefix; otherwise it yields
+// [ErrNotStarted] before Start.
+func (b *Broker) FollowStream(ctx context.Context, opts messaging.StreamFollowOptions) iter.Seq2[messaging.Entry, error] {
+	return func(yield func(messaging.Entry, error) bool) {
+		if err := b.followStream(ctx, opts, yield); err != nil {
+			yield(messaging.Entry{}, err)
+		}
+	}
+}
+
+func (b *Broker) followStream(ctx context.Context, opts messaging.StreamFollowOptions, yield func(messaging.Entry, error) bool) error {
+	c, subjects, err := b.history("follow stream", opts.Types)
+	if err != nil {
+		return err
+	}
+	return c.follow(ctx, "follow stream", subjects, opts.After, opts.HeadersOnly, yield)
+}
+
+func (c *conn) follow(ctx context.Context, op string, subjects []string, after uint64, headersOnly bool, yield func(messaging.Entry, error) bool) error {
+	msgs, stop, err := c.ordered(ctx, subjects, after, headersOnly)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil
 		}
-		return fmt.Errorf("nats: follow %s: %w", subject, err)
+		return fmt.Errorf("nats: %s: %w", op, err)
 	}
 	defer stop()
 	defer context.AfterFunc(ctx, msgs.Stop)()
@@ -418,16 +463,16 @@ func (b *Broker) follow(ctx context.Context, subject string, after uint64, opts 
 			return nil
 		}
 		if err != nil {
-			return fmt.Errorf("nats: follow %s: %w", subject, err)
+			return fmt.Errorf("nats: %s: %w", op, err)
 		}
 		meta, err := m.Metadata()
 		if err != nil {
-			return fmt.Errorf("nats: follow %s: %w", subject, err)
+			return fmt.Errorf("nats: %s: %w", op, err)
 		}
 		seq := meta.Sequence.Stream
 		e, err := event.Decode(event.Header(m.Headers()), m.Data())
 		if err != nil {
-			return fmt.Errorf("nats: follow %s: message %d: %w", subject, seq, err)
+			return fmt.Errorf("nats: %s: message %d: %w", op, seq, err)
 		}
 		if ctx.Err() != nil || !yield(messaging.Entry{Event: e, Sequence: seq}, nil) {
 			return nil
@@ -437,9 +482,10 @@ func (b *Broker) follow(ctx context.Context, subject string, after uint64, opts 
 
 // Scan yields the stream's events after [messaging.ScanOptions.After] and
 // before [messaging.ScanOptions.Before], on the subjects
-// [messaging.ScanOptions.Types] names or on every subject of the stream when
-// it is empty, in sequence order, each with its stream sequence; it
-// implements [messaging.History.Scan]. It looks up the last message on those
+// [messaging.ScanOptions.Types] names or on Prefix.> when it is empty, in
+// sequence order, each with its stream sequence; it implements
+// [messaging.History.Scan]. A stream whose subjects are wider than Prefix.>
+// yields only the events under Prefix. It looks up the last message on those
 // subjects once, when the iteration begins, and reads through one ordered
 // consumer filtered on them, from the sequence after After, up to that
 // message's sequence or the one before Before, whichever comes first, so an
@@ -464,19 +510,10 @@ func (b *Broker) Scan(ctx context.Context, opts messaging.ScanOptions) iter.Seq2
 }
 
 func (b *Broker) scan(ctx context.Context, opts messaging.ScanOptions, yield func(messaging.Entry, error) bool) error {
-	for _, t := range opts.Types {
-		if err := messaging.CheckType(t); err != nil {
-			return event.Permanent(fmt.Errorf("nats: scan: type %q: %w", t, err))
-		}
-		if err := b.namespaced("type", t); err != nil {
-			return fmt.Errorf("nats: scan: %w", err)
-		}
+	c, subjects, err := b.history("scan", opts.Types)
+	if err != nil {
+		return err
 	}
-	c := b.conn.Load()
-	if c == nil {
-		return ErrNotStarted
-	}
-	subjects := slices.Compact(slices.Sorted(slices.Values(opts.Types)))
 	end, err := c.last(ctx, subjects)
 	if err != nil {
 		return fmt.Errorf("nats: scan: %w", err)
@@ -519,9 +556,6 @@ func (b *Broker) scan(ctx context.Context, opts messaging.ScanOptions, yield fun
 }
 
 func (c *conn) last(ctx context.Context, subjects []string) (uint64, error) {
-	if len(subjects) == 0 {
-		subjects = c.stream.CachedInfo().Config.Subjects
-	}
 	var last uint64
 	for _, subject := range subjects {
 		m, err := c.stream.GetLastMsgForSubject(ctx, subject)
@@ -577,6 +611,26 @@ func (b *Broker) journal(op, subject string) (*conn, error) {
 		return nil, ErrNotStarted
 	}
 	return c, nil
+}
+
+func (b *Broker) history(op string, types []string) (*conn, []string, error) {
+	for _, t := range types {
+		if err := messaging.CheckType(t); err != nil {
+			return nil, nil, event.Permanent(fmt.Errorf("nats: %s: type %q: %w", op, t, err))
+		}
+		if err := b.namespaced("type", t); err != nil {
+			return nil, nil, fmt.Errorf("nats: %s: %w", op, err)
+		}
+	}
+	c := b.conn.Load()
+	if c == nil {
+		return nil, nil, ErrNotStarted
+	}
+	subjects := slices.Compact(slices.Sorted(slices.Values(types)))
+	if len(subjects) == 0 {
+		subjects = []string{b.cfg.Prefix + ".>"}
+	}
+	return c, subjects, nil
 }
 
 func (c *conn) ordered(ctx context.Context, subjects []string, after uint64, headersOnly bool) (jetstream.MessagesContext, func(), error) {

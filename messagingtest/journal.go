@@ -3,6 +3,7 @@ package messagingtest
 import (
 	"context"
 	"errors"
+	"iter"
 	"reflect"
 	"strconv"
 	"strings"
@@ -39,6 +40,7 @@ func RunJournal[B interface {
 		{"ReadInOrder", testReadInOrder},
 		{"ReadEndsAtStart", testReadEndsAtStart},
 		{"ReadReleasesOnBreak", testReadReleasesOnBreak},
+		{"ReadEndsOnCancel", testReadEndsOnCancel},
 		{"AppendReachesSubscriptions", testAppendReachesSubscriptions},
 		{"AppendFilterMatchesSubject", testAppendFilterMatchesSubject},
 		{"FollowStoredThenLive", testFollowStoredThenLive},
@@ -308,6 +310,41 @@ func testReadReleasesOnBreak(t *testing.T, j journal) {
 	}
 }
 
+func endsOnCancel(t *testing.T, what string, entries func(context.Context) iter.Seq2[messaging.Entry, error]) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var got []string
+	var errs []error
+	for entry, err := range entries(ctx) {
+		if err != nil {
+			got = append(got, "error")
+			errs = append(errs, err)
+			continue
+		}
+		got = append(got, entry.Event.ID)
+		cancel()
+	}
+	if want := []string{"1", "error"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the %s cancelled after its first event yielded %v, want %v: its context's error once, then nothing", what, got, want)
+	}
+	for _, err := range errs {
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("the cancelled %s yielded %v, want its context's error", what, err)
+		}
+	}
+}
+
+func testReadEndsOnCancel(t *testing.T, j journal) {
+	var last uint64
+	for _, id := range []string{"1", "2", "3"} {
+		last = appended(t, j, "journal.a", last, ev(id, "t"))
+	}
+	endsOnCancel(t, "read", func(ctx context.Context) iter.Seq2[messaging.Entry, error] {
+		return j.Read(ctx, "journal.a", 0)
+	})
+}
+
 func testAppendReachesSubscriptions(t *testing.T, j journal) {
 	var d deliveries
 	member(t, j, messaging.Subscription{Name: "all"}, d.record("m"))
@@ -345,11 +382,18 @@ type follower struct {
 
 func follow(t *testing.T, j journal, subject string, after uint64, opts messaging.FollowOptions) *follower {
 	t.Helper()
+	return watch(t, func(ctx context.Context) iter.Seq2[messaging.Entry, error] {
+		return j.Follow(ctx, subject, after, opts)
+	})
+}
+
+func watch(t *testing.T, entries func(context.Context) iter.Seq2[messaging.Entry, error]) *follower {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	f := &follower{got: make(chan followed, 64), cancel: cancel}
 	go func() {
 		defer close(f.got)
-		for entry, err := range j.Follow(ctx, subject, after, opts) {
+		for entry, err := range entries(ctx) {
 			f.got <- followed{entry, err}
 		}
 	}()
@@ -398,6 +442,22 @@ func (f *follower) expect(t *testing.T, want ...string) []messaging.Entry {
 		t.Fatalf("followed %v, want %v", got, want)
 	}
 	return entries
+}
+
+func (f *follower) waits(t *testing.T) {
+	t.Helper()
+	select {
+	case r, ok := <-f.got:
+		switch {
+		case !ok:
+			t.Fatal("the follow ended, want it to wait")
+		case r.err != nil:
+			t.Fatalf("the follow yielded %v, want it to wait", r.err)
+		default:
+			t.Fatalf("the follow yielded %s, want it to wait", r.entry.Event.ID)
+		}
+	case <-time.After(quiet):
+	}
 }
 
 func (f *follower) ends(t *testing.T) {
@@ -454,6 +514,8 @@ func testFollowWaitsOnEmpty(t *testing.T, j journal) {
 	first := appended(t, j, "journal.a", 0, ev("1", "t"))
 	empty := follow(t, j, "journal.empty", 0, messaging.FollowOptions{})
 	caughtUp := follow(t, j, "journal.a", first, messaging.FollowOptions{})
+	empty.waits(t)
+	caughtUp.waits(t)
 	appended(t, j, "journal.empty", 0, ev("first-on-empty", "t"))
 	appended(t, j, "journal.a", first, ev("2", "t"))
 	empty.expect(t, "first-on-empty")
@@ -498,6 +560,13 @@ func testFollowEndsOnCancelWhileDelivering(t *testing.T, j journal) {
 	first := appended(t, j, "journal.a", 0, ev("1", "t"))
 	second := appended(t, j, "journal.a", first, ev("2", "t"))
 	appended(t, j, "journal.a", second, ev("3", "t"))
+	endsOnCancelWhileDelivering(t, func(ctx context.Context) iter.Seq2[messaging.Entry, error] {
+		return j.Follow(ctx, "journal.a", 0, messaging.FollowOptions{})
+	})
+}
+
+func endsOnCancelWhileDelivering(t *testing.T, entries func(context.Context) iter.Seq2[messaging.Entry, error]) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	type outcome struct {
@@ -507,7 +576,7 @@ func testFollowEndsOnCancelWhileDelivering(t *testing.T, j journal) {
 	done := make(chan outcome, 1)
 	go func() {
 		var o outcome
-		for entry, err := range j.Follow(ctx, "journal.a", 0, messaging.FollowOptions{}) {
+		for entry, err := range entries(ctx) {
 			if err != nil {
 				o.errs = append(o.errs, err)
 				continue

@@ -37,8 +37,9 @@
 // Publish, and it rejects an event [messaging.Encode] rejects, a header
 // value holding CR or LF, and a subject that breaks [messaging.CheckType].
 // They prove the read: a subject's events come back after a sequence, in
-// order and intact, ending where the subject stood when the read began, and
-// a read stopped early holds nothing that blocks an append. They prove the
+// order and intact, ending where the subject stood when the read began; a
+// read stopped early holds nothing that blocks an append; and a read whose
+// context ends yields that context's error once and ends. They prove the
 // follow: a subject's events come back after a sequence, those stored
 // first and then each as it is appended, never one on another subject; a
 // subject with nothing past the sequence waits; headers only yields each
@@ -46,20 +47,28 @@
 // does, whether waiting or still yielding stored events; a follow stopped
 // early holds nothing that blocks an append; and a subject that breaks
 // [messaging.CheckType] is its one error. A case that proves a follow waits
-// appends while it follows and receives the event within a deadline. An
-// appended event reaches the broker's subscriptions, and a type filter
-// matches its subject, not its type.
+// watches a quiet window, then appends and receives the event within a
+// deadline. An appended event reaches the broker's subscriptions, and a
+// type filter matches its subject, not its type.
 //
-// The history's cases prove the scan. A scan returns the stream's events
-// in sequence order and intact, published and appended alike, from every
-// subject or only the types named, after one sequence and before another,
-// ending where the stream stood when the scan began. A headers-only scan
-// yields each event without its data. A scan stopped early holds nothing
-// that blocks an append. A scan that names a type breaking
-// [messaging.CheckType] yields that as its one error, marked permanent. The
-// get's cases prove that a sequence returns its event whole, and that one
-// the stream never stored fails with [messaging.ErrNotFound], naming the
-// sequence.
+// The history's cases prove the scan and the stream follow. A scan returns the
+// stream's events in sequence order and intact, published and appended alike,
+// from every subject or only the types named, after one sequence and before
+// another, ending where the stream stood when the scan began. A headers-only
+// scan yields each event without its data. A scan stopped early holds nothing
+// that blocks an append, and a scan whose context ends yields that context's
+// error once and ends. A scan that names a type breaking [messaging.CheckType]
+// yields that as its one error, marked permanent. A stream follow returns the
+// stream's events after a sequence, those stored first and then each as it is
+// stored, published and appended alike, in sequence order, from every subject
+// or only the types named; one with nothing past the sequence waits, watching a
+// quiet window before the append it then receives; headers only yields each
+// event without its data; the follow ends with no error when its context does,
+// whether waiting or still yielding stored events; a follow stopped early holds
+// nothing that blocks an append; and a type that breaks [messaging.CheckType]
+// is its one error, marked permanent. The get's cases prove that a sequence
+// returns its event whole, and that one the stream never stored fails with
+// [messaging.ErrNotFound], naming the sequence.
 //
 // The queue's cases run each worker's source directly, as its Receive,
 // because a reactor detaches its handlers from the source's cancellation and

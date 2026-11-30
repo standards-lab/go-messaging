@@ -7,8 +7,33 @@ changelog covers this sub-module only; the base module keeps its own.
 
 ## [Unreleased]
 
+### Added
+
+- `Broker.FollowStream`, which implements `messaging.History.FollowStream`. It yields the
+  stream's events after a sequence, on the types it names or on `Prefix.>` when it names none,
+  first those stored and then each as it is stored, until its context ends. It reads through one
+  ordered consumer filtered on those subjects, which delivers headers only under
+  `StreamFollowOptions.HeadersOnly`. It shares `Broker.Follow`'s reading: it re-creates a
+  consumer the server loses after the last event yielded, so no event is lost or repeated; it
+  retries the re-creation without limit, so a deleted stream never yields an error; and it
+  deletes the consumer when the follow ends. It refuses, as `event.Permanent`, a type that breaks
+  `messaging.CheckType` or sits outside `Prefix`, and yields `ErrNotStarted` before `Start`.
+
+### Fixed
+
+- `Broker.Scan` with no types reads only `Prefix.>`: it takes both the last message it stops at
+  and its consumer's filter from `Prefix.>`. Before, it read every subject of the stream, so a
+  non-owner bound to a stream whose subjects are wider than `Prefix.>` scanned events outside its
+  prefix.
+
 ### Changed
 
+- `Broker.Read` checks its context after each message, as `Broker.Scan` already did, and once
+  the context has ended, yields an error wrapping the context's error and ends. Before, a
+  cancelled read could run silently to its end on the messages its consumer had buffered. The
+  broker passes the new `ReadEndsOnCancel` and `ScanEndsOnCancel` conformance cases.
+- `go.mod` replaces the `go-messaging` requirement with the repository's working tree until the
+  next go-messaging release, so the integration suite runs the new conformance cases.
 - The tests sit in the package's `test/` directory as an external test package, the
   integration suite included; `natstest`'s in `natstest/test/`. No exported API changes.
 

@@ -7,8 +7,30 @@ only; the `postgres` and `nats` sub-modules keep their own.
 
 ## [Unreleased]
 
+## [v0.9.0] - 2026-11-29
+
+### Added
+
+- `History.FollowStream` and its `StreamFollowOptions`, with `Types`, `After`, and `HeadersOnly`.
+  A stream follow yields the stream's events after `After`, on the types it names or on every
+  subject, the stored ones first and then each as it is stored, published and appended alike,
+  until its context ends. `HeadersOnly` yields each event without its `Data`. A stream follow
+  waits when nothing is past its sequence, ends without an error when its context does, and
+  yields a type that breaks `CheckType` as its only error, marked `event.Permanent`.
+  **Breaking** for any other `History` implementer, which must add `FollowStream`.
+- `memory.Broker.FollowStream`, which every publish and append wakes, and the stream follow cases
+  in `messagingtest.RunHistory`, which every history provider now passes.
+
 ### Changed
 
+- `Journal.Read` and `History.Scan` state what a cancelled read or scan yields: when its context
+  ends, it yields an error wrapping the context's error, once, and ends, yielding no further
+  event. `memory.Broker.Read` and `memory.Broker.Scan` now check their context before each event;
+  before, they ignored the context and ran to their end. `messagingtest.RunJournal`
+  gains `ReadEndsOnCancel` and `messagingtest.RunHistory` gains `ScanEndsOnCancel`, which a
+  provider passes by obeying the contract.
+- `messagingtest.RunJournal`'s `FollowWaitsOnEmpty` watches a quiet window before its appends,
+  so a follow that ends or yields instead of waiting fails it.
 - Each package's tests sit in its `test/` directory as an external test package
   (`<pkg>/test/*_test.go`). The `memory` tests that use the `export_test.go` hooks stay beside
   it, and the fixtures the `memory` package's two test packages share sit in
@@ -310,7 +332,8 @@ v0.7.0, which make the same change to their own constructors and transactions.
 - The base module depends on the standard library, go-core, and sqlate and sqlate/query, which
   depguard enforces.
 
-[Unreleased]: https://github.com/standards-lab/go-messaging/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/standards-lab/go-messaging/compare/v0.9.0...HEAD
+[v0.9.0]: https://github.com/standards-lab/go-messaging/compare/v0.8.0...v0.9.0
 [v0.8.0]: https://github.com/standards-lab/go-messaging/compare/v0.7.0...v0.8.0
 [v0.7.0]: https://github.com/standards-lab/go-messaging/compare/v0.6.0...v0.7.0
 [v0.6.0]: https://github.com/standards-lab/go-messaging/compare/v0.5.0...v0.6.0

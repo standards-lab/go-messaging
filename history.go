@@ -15,7 +15,7 @@ var ErrNotFound = errors.New("messaging: no event at the sequence")
 type ScanOptions struct {
 	// Types limits the scan to the events on these subjects: a published
 	// event's type, or the subject an event was appended on. Empty reads
-	// every subject.
+	// every subject; on NATS, every subject under the broker's prefix.
 	Types []string
 	// After is the stream sequence the scan starts after, 0 for the
 	// stream's beginning.
@@ -28,8 +28,25 @@ type ScanOptions struct {
 	HeadersOnly bool
 }
 
+// StreamFollowOptions shapes what [History.FollowStream] yields. Its zero
+// value follows every subject from the stream's beginning, each event whole.
+type StreamFollowOptions struct {
+	// Types limits the follow to the events on these subjects: a published
+	// event's type, or the subject an event was appended on. Empty follows
+	// every subject; on NATS, every subject under the broker's prefix.
+	Types []string
+	// After is the stream sequence the follow starts after, 0 for the
+	// stream's beginning.
+	After uint64
+	// HeadersOnly yields each event with every attribute and extension and
+	// a nil Data, so a follower that decides on an event's type, subject,
+	// or extensions does not carry its payload.
+	HeadersOnly bool
+}
+
 // History reads the broker's stream across subjects, as a [Journal] reads
-// one subject, and fetches one event by its stream sequence.
+// one subject, follows it across subjects as its events are stored, and
+// fetches one event by its stream sequence.
 // It sits beside [Broker] and [Journal], on the same stream: a provider
 // implements it there, and it reads published and appended events alike.
 type History interface {
@@ -43,9 +60,26 @@ type History interface {
 	//
 	// A type that breaks [CheckType] is the scan's only error, marked by
 	// [event.Permanent]. A message that does not decode yields its error and
-	// ends the scan. Stopping the iteration early releases whatever the
-	// scan holds.
+	// ends the scan. When ctx ends, the scan yields ctx's error, wrapped,
+	// once and ends, yielding no further event. Stopping the iteration early
+	// releases whatever the scan holds.
 	Scan(ctx context.Context, opts ScanOptions) iter.Seq2[Entry, error]
+	// FollowStream yields the events after [StreamFollowOptions.After], on
+	// the subjects [StreamFollowOptions.Types] names or on every subject
+	// when it is empty, in stream-sequence order, each with its stream
+	// sequence: first those already stored, then each as it is stored,
+	// published or appended alike. A follow with nothing past After on its
+	// subjects yields nothing and waits. Under
+	// [StreamFollowOptions.HeadersOnly], each event carries every attribute
+	// and extension and a nil Data; with the zero value it is whole.
+	//
+	// When ctx ends, the iteration ends without yielding an error, whether
+	// FollowStream is waiting for an event or still yielding stored ones.
+	// Stopping the iteration early releases whatever the follow holds. A
+	// type that breaks [CheckType] is the follow's only error, marked by
+	// [event.Permanent]. A message that does not decode yields its error and
+	// ends the follow.
+	FollowStream(ctx context.Context, opts StreamFollowOptions) iter.Seq2[Entry, error]
 	// Get returns the whole event at the stream sequence seq. A sequence
 	// the stream never stored, or no longer holds, fails with an error
 	// wrapping [ErrNotFound] that names seq.

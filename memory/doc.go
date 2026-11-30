@@ -10,8 +10,10 @@
 //     consumer; [Broker.Append], which appends an event on a subject at an
 //     expected sequence; [Broker.Read], which reads a subject's events
 //     back; [Broker.Follow], which follows a subject's events as they are
-//     stored; [Broker.Scan], which reads the log across subjects; and
-//     [Broker.Get], which returns the event at a sequence
+//     stored; [Broker.Scan], which reads the log across subjects;
+//     [Broker.FollowStream], which follows the log across subjects as its
+//     events are stored; and [Broker.Get], which returns the event at a
+//     sequence
 //   - [Queue], a [messaging.Queue] held in memory, with [NewQueue], which
 //     returns an empty one; [Queue.Enqueue], which stores an event as a job;
 //     and [Queue.Subscribe], which returns a source of a worker group's jobs
