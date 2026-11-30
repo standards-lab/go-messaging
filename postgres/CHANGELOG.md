@@ -7,12 +7,14 @@ changelog covers this sub-module only; the base module keeps its own.
 
 ## [Unreleased]
 
+## [v0.7.0] - 2026-11-29
+
 ### Changed
 
 - The tests sit in the package's `test/` directory as an external test package, the
   integration suite included. No exported API changes.
-- The `go-messaging` requirement is v0.8.0, which adds `messaging.History`; the outbox and inbox
-  are unchanged.
+- The `go-messaging` requirement is v0.9.0, which adds `messaging.History` and
+  `History.FollowStream`; the outbox and inbox are unchanged.
 
 ## [v0.6.0] - 2026-11-28
 
@@ -115,7 +117,8 @@ changelog covers this sub-module only; the base module keeps its own.
 - The module requires `go-messaging` v0.1.0, `sqlate` and `sqlate/postgres` v0.5.0, and pgx
   v5.11.0, with the `sqlate/sqlint` tool at v0.3.0.
 
-[Unreleased]: https://github.com/standards-lab/go-messaging/compare/postgres/v0.6.0...HEAD
+[Unreleased]: https://github.com/standards-lab/go-messaging/compare/postgres/v0.7.0...HEAD
+[v0.7.0]: https://github.com/standards-lab/go-messaging/compare/postgres/v0.6.0...postgres/v0.7.0
 [v0.6.0]: https://github.com/standards-lab/go-messaging/compare/postgres/v0.5.0...postgres/v0.6.0
 [v0.5.0]: https://github.com/standards-lab/go-messaging/compare/postgres/v0.4.0...postgres/v0.5.0
 [v0.4.0]: https://github.com/standards-lab/go-messaging/compare/postgres/v0.3.0...postgres/v0.4.0
