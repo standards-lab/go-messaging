@@ -7,6 +7,8 @@ changelog covers this sub-module only; the base module keeps its own.
 
 ## [Unreleased]
 
+## [v0.9.0] - 2026-11-29
+
 ### Added
 
 - `Broker.FollowStream`, which implements `messaging.History.FollowStream`. It yields the
@@ -32,8 +34,8 @@ changelog covers this sub-module only; the base module keeps its own.
   the context has ended, yields an error wrapping the context's error and ends. Before, a
   cancelled read could run silently to its end on the messages its consumer had buffered. The
   broker passes the new `ReadEndsOnCancel` and `ScanEndsOnCancel` conformance cases.
-- `go.mod` replaces the `go-messaging` requirement with the repository's working tree until the
-  next go-messaging release, so the integration suite runs the new conformance cases.
+- The `go-messaging` requirement is v0.9.0, for `messaging.History.FollowStream` and the new
+  conformance cases.
 - The tests sit in the package's `test/` directory as an external test package, the
   integration suite included; `natstest`'s in `natstest/test/`. No exported API changes.
 
@@ -197,7 +199,8 @@ changelog covers this sub-module only; the base module keeps its own.
   (`nats:2.15.1-alpine`, JetStream on tmpfs), through `mise run integration:nats`.
 - The module requires `go-messaging` v0.1.0, go-core v0.10.0, and nats.go v1.54.0.
 
-[Unreleased]: https://github.com/standards-lab/go-messaging/compare/nats/v0.8.0...HEAD
+[Unreleased]: https://github.com/standards-lab/go-messaging/compare/nats/v0.9.0...HEAD
+[v0.9.0]: https://github.com/standards-lab/go-messaging/compare/nats/v0.8.0...nats/v0.9.0
 [v0.8.0]: https://github.com/standards-lab/go-messaging/compare/nats/v0.7.0...nats/v0.8.0
 [v0.7.0]: https://github.com/standards-lab/go-messaging/compare/nats/v0.6.0...nats/v0.7.0
 [v0.6.0]: https://github.com/standards-lab/go-messaging/compare/nats/v0.5.0...nats/v0.6.0
