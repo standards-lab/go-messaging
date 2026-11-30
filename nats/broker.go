@@ -419,7 +419,8 @@ func (b *Broker) follow(ctx context.Context, subject string, after uint64, opts 
 // Prefix.> yields only the events under Prefix. It reads through one
 // ordered consumer filtered on those subjects, as [Broker.Follow] reads
 // through one filtered on its subject, and so re-creates a lost consumer
-// after the last event yielded, retrying without limit until ctx ends;
+// after the last event yielded, so no event is lost or repeated, retrying
+// without limit until ctx ends, so a deleted stream never yields an error;
 // delivers headers only under [messaging.StreamFollowOptions.HeadersOnly],
 // so each event has a nil Data; ends without an error when ctx ends,
 // whether it is waiting, re-creating its consumer, or still yielding stored

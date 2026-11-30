@@ -14,7 +14,8 @@ changelog covers this sub-module only; the base module keeps its own.
   first those stored and then each as it is stored, until its context ends, through one ordered
   consumer filtered on those subjects, headers only under `StreamFollowOptions.HeadersOnly`. It
   shares `Broker.Follow`'s reading: a consumer the server loses is re-created after the last event
-  yielded, without limit, and the consumer is deleted when the follow ends. It refuses, as
+  yielded, so no event is lost or repeated, retrying without limit, so a deleted stream never
+  yields an error, and the consumer is deleted when the follow ends. It refuses, as
   `event.Permanent`, a type that breaks `messaging.CheckType` or is outside `Prefix`, and yields
   `ErrNotStarted` before `Start`.
 

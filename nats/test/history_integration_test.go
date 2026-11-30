@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/standards-lab/go-core/event"
 
@@ -269,5 +270,256 @@ func TestGetUndecodable(t *testing.T) {
 	_, err = b.Get(ctx, ack.Sequence)
 	if err == nil || errors.Is(err, messaging.ErrNotFound) {
 		t.Errorf("Get of an undecodable message = %v, want its decode error", err)
+	}
+}
+
+type followed struct {
+	entry messaging.Entry
+	err   error
+}
+
+func followStream(ctx context.Context, b *nats.Broker, opts messaging.StreamFollowOptions) <-chan followed {
+	got := make(chan followed)
+	go func() {
+		defer close(got)
+		for entry, err := range b.FollowStream(ctx, opts) {
+			got <- followed{entry, err}
+		}
+	}()
+	return got
+}
+
+func nextFollowed(t *testing.T, got <-chan followed) messaging.Entry {
+	t.Helper()
+	select {
+	case f, ok := <-got:
+		if !ok {
+			t.Fatal("the follow ended, want another event")
+		}
+		if f.err != nil {
+			t.Fatalf("FollowStream: %v", f.err)
+		}
+		return f.entry
+	case <-time.After(failsafe):
+		t.Fatal("timed out waiting for the follow's next event")
+	}
+	return messaging.Entry{}
+}
+
+func TestFollowStreamWithoutTypesReadsOnlyThePrefix(t *testing.T) {
+	url := natstest.Open(t)
+	stream, ns := natstest.Scratch(t, url)
+	own, other := ns+".own", ns+".other"
+	createStream(t, jetStream(t, url), stream, own+".>", other+".>")
+	b := started(t, nats.Config{URL: url, Stream: stream, Prefix: own})
+	outside := started(t, nats.Config{URL: url, Stream: stream, Prefix: other})
+	publish(t, b, event.Event{ID: "1", Source: "/test", Type: own + ".t"})
+	publish(t, outside, event.Event{ID: "2", Source: "/test", Type: other + ".t"})
+	publish(t, b, event.Event{ID: "3", Source: "/test", Type: own + ".t"})
+	ctx, cancel := context.WithTimeout(t.Context(), failsafe)
+	defer cancel()
+	got := followStream(ctx, b, messaging.StreamFollowOptions{})
+	var ids []string
+	for range 2 {
+		ids = append(ids, nextFollowed(t, got).Event.ID)
+	}
+	publish(t, outside, event.Event{ID: "4", Source: "/test", Type: other + ".t"})
+	publish(t, b, event.Event{ID: "5", Source: "/test", Type: own + ".t"})
+	ids = append(ids, nextFollowed(t, got).Event.ID)
+	if want := []string{"1", "3", "5"}; !slices.Equal(ids, want) {
+		t.Errorf("follow with no types on a stream wider than %s.>: %v, want %v", own, ids, want)
+	}
+}
+
+func TestFollowStreamRefusesTypeOutsidePrefixWhenStarted(t *testing.T) {
+	b, url, stream, prefix := ownerBroker(t)
+	js := jetStream(t, url)
+	ctx, cancel := context.WithTimeout(t.Context(), failsafe)
+	defer cancel()
+	var errs []error
+	for _, err := range b.FollowStream(ctx, messaging.StreamFollowOptions{Types: []string{prefix + ".t", "elsewhere.t"}}) {
+		errs = append(errs, err)
+	}
+	if ctx.Err() != nil {
+		t.Fatal("the follow ended only when its context did, want it to refuse the type at once")
+	}
+	if len(errs) != 1 || errs[0] == nil || !event.IsPermanent(errs[0]) {
+		t.Fatalf("FollowStream of a type outside %s yielded %v, want one permanent error", prefix, errs)
+	}
+	if n := consumers(t, js, stream); n != 0 {
+		t.Errorf("the refused follow left %d consumers, want none", n)
+	}
+}
+
+func TestFollowStreamRecreatesLostConsumer(t *testing.T) {
+	b, url, stream, prefix := ownerBroker(t)
+	js := jetStream(t, url)
+	ctx, cancel := context.WithTimeout(t.Context(), failsafe)
+	defer cancel()
+	ev := func(id, sub string) event.Event {
+		return event.Event{ID: id, Source: "/test", Type: prefix + "." + sub}
+	}
+	publish(t, b, ev("1", "a"))
+	publish(t, b, ev("2", "b"))
+	publish(t, b, ev("3", "a"))
+	got := followStream(ctx, b, messaging.StreamFollowOptions{Types: []string{prefix + ".a", prefix + ".b"}})
+	var entries []messaging.Entry
+	for range 2 {
+		entries = append(entries, nextFollowed(t, got))
+	}
+
+	created, err := js.Conn().SubscribeSync("$JS.EVENT.ADVISORY.CONSUMER.CREATED." + stream + ".*")
+	if err != nil {
+		t.Fatalf("subscribe to consumer advisories: %v", err)
+	}
+	if err := js.Conn().Flush(); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+	s, err := js.Stream(ctx, stream)
+	if err != nil {
+		t.Fatalf("stream %s: %v", stream, err)
+	}
+	names := s.ConsumerNames(ctx)
+	var lost int
+	for name := range names.Name() {
+		if err := s.DeleteConsumer(ctx, name); err != nil {
+			t.Fatalf("delete consumer %s: %v", name, err)
+		}
+		lost++
+	}
+	if err := names.Err(); err != nil {
+		t.Fatalf("list consumers: %v", err)
+	}
+	if lost != 1 {
+		t.Fatalf("deleted %d consumers, want the follow's one", lost)
+	}
+	publish(t, b, ev("4", "b"))
+	publish(t, b, ev("5", "a"))
+	for range 3 {
+		entries = append(entries, nextFollowed(t, got))
+	}
+	if _, err := created.NextMsg(failsafe); err != nil {
+		t.Fatalf("the follow's re-created consumer: %v", err)
+	}
+
+	var ids []string
+	for i, entry := range entries {
+		ids = append(ids, entry.Event.ID)
+		if i > 0 && entry.Sequence <= entries[i-1].Sequence {
+			t.Errorf("followed sequence %d after %d, want each after the last", entry.Sequence, entries[i-1].Sequence)
+		}
+	}
+	if want := []string{"1", "2", "3", "4", "5"}; !slices.Equal(ids, want) {
+		t.Errorf("followed %v across the lost consumer, want %v: none lost or repeated", ids, want)
+	}
+	if n := consumers(t, js, stream); n != 1 {
+		t.Errorf("the stream has %d consumers after the loss, want the follow's re-created one", n)
+	}
+}
+
+func TestFollowStreamYieldsUndecodableAndStops(t *testing.T) {
+	b, url, stream, prefix := ownerBroker(t)
+	js := jetStream(t, url)
+	ctx, cancel := context.WithTimeout(t.Context(), failsafe)
+	defer cancel()
+	first, err := b.Append(ctx, prefix+".journal", 0, event.Event{ID: "1", Source: "/test", Type: prefix + ".t"})
+	if err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	ack, err := js.Publish(ctx, prefix+".raw", []byte("not an event"))
+	if err != nil {
+		t.Fatalf("publish raw bytes: %v", err)
+	}
+	if _, err := b.Append(ctx, prefix+".journal", first, event.Event{ID: "3", Source: "/test", Type: prefix + ".t"}); err != nil {
+		t.Fatalf("Append after the raw message: %v", err)
+	}
+	var got []messaging.Entry
+	var errs []error
+	for entry, err := range b.FollowStream(ctx, messaging.StreamFollowOptions{}) {
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		got = append(got, entry)
+	}
+	if ctx.Err() != nil {
+		t.Fatal("the follow ended only when its context did, want it to end at the undecodable message")
+	}
+	if len(got) != 1 || got[0].Sequence != first {
+		t.Errorf("followed %+v, want the event before the undecodable message only", got)
+	}
+	if len(errs) != 1 || !strings.Contains(errs[0].Error(), strconv.FormatUint(ack.Sequence, 10)) {
+		t.Fatalf("follow errors %v, want one naming the undecodable message %d: it ends the follow", errs, ack.Sequence)
+	}
+	t.Logf("yielded: %v", errs[0])
+	eventually(t, "the follow's consumer to be released", func() bool { return consumers(t, js, stream) == 0 })
+}
+
+func TestFollowStreamReleasesConsumer(t *testing.T) {
+	b, url, stream, prefix := ownerBroker(t)
+	js := jetStream(t, url)
+	publish(t, b, event.Event{ID: "1", Source: "/test", Type: prefix + ".t"})
+
+	ctx, cancel := context.WithTimeout(t.Context(), failsafe)
+	defer cancel()
+	for _, err := range b.FollowStream(ctx, messaging.StreamFollowOptions{}) {
+		if err != nil {
+			t.Fatalf("FollowStream: %v", err)
+		}
+		if n := consumers(t, js, stream); n != 1 {
+			t.Fatalf("the stream has %d consumers during the follow, want the follow's one", n)
+		}
+		cancel()
+	}
+	eventually(t, "the follow's consumer to be released when its context ends", func() bool { return consumers(t, js, stream) == 0 })
+
+	for _, err := range b.FollowStream(t.Context(), messaging.StreamFollowOptions{}) {
+		if err != nil {
+			t.Fatalf("FollowStream: %v", err)
+		}
+		break
+	}
+	eventually(t, "the follow's consumer to be released after the break", func() bool { return consumers(t, js, stream) == 0 })
+}
+
+func TestFollowStreamEndsOnCancelWhileItsStreamIsGone(t *testing.T) {
+	b, url, stream, prefix := ownerBroker(t)
+	js := jetStream(t, url)
+	publish(t, b, event.Event{ID: "1", Source: "/test", Type: prefix + ".t"})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	got := followStream(ctx, b, messaging.StreamFollowOptions{})
+	nextFollowed(t, got)
+
+	recreate, err := js.Conn().SubscribeSync("$JS.API.CONSUMER.CREATE." + stream + ".>")
+	if err != nil {
+		t.Fatalf("subscribe to consumer creation: %v", err)
+	}
+	if err := js.Conn().Flush(); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+	dctx, dcancel := context.WithTimeout(t.Context(), failsafe)
+	defer dcancel()
+	if err := js.DeleteStream(dctx, stream); err != nil {
+		t.Fatalf("delete stream %s: %v", stream, err)
+	}
+	for range 2 {
+		if _, err := recreate.NextMsg(failsafe); err != nil {
+			t.Fatalf("the follow's attempts to re-create its consumer: %v", err)
+		}
+	}
+
+	cancel()
+	deadline := time.After(failsafe)
+	for {
+		select {
+		case f, ok := <-got:
+			if !ok {
+				return
+			}
+			t.Errorf("the follow yielded %+v after its stream was deleted, want nothing", f)
+		case <-deadline:
+			t.Fatal("the follow did not end after its context ended while re-creating its consumer")
+		}
 	}
 }
