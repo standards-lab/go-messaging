@@ -7,6 +7,8 @@ only; the `postgres` and `nats` sub-modules keep their own.
 
 ## [Unreleased]
 
+## [v0.9.0] - 2026-11-29
+
 ### Added
 
 - `History.FollowStream`, which yields the stream's events after a sequence, on the types it
@@ -329,7 +331,8 @@ v0.7.0, which make the same change to their own constructors and transactions.
 - The base module depends on the standard library, go-core, and sqlate and sqlate/query, which
   depguard enforces.
 
-[Unreleased]: https://github.com/standards-lab/go-messaging/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/standards-lab/go-messaging/compare/v0.9.0...HEAD
+[v0.9.0]: https://github.com/standards-lab/go-messaging/compare/v0.8.0...v0.9.0
 [v0.8.0]: https://github.com/standards-lab/go-messaging/compare/v0.7.0...v0.8.0
 [v0.7.0]: https://github.com/standards-lab/go-messaging/compare/v0.6.0...v0.7.0
 [v0.6.0]: https://github.com/standards-lab/go-messaging/compare/v0.5.0...v0.6.0
