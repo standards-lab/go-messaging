@@ -40,6 +40,15 @@ func RunHistory[B interface {
 		{"ScanReleasesOnBreak", testScanReleasesOnBreak},
 		{"ScanEndsOnCancel", testScanEndsOnCancel},
 		{"ScanRejectsInvalidType", testScanRejectsInvalidType},
+		{"FollowStreamStoredThenLive", testFollowStreamStoredThenLive},
+		{"FollowStreamAfter", testFollowStreamAfter},
+		{"FollowStreamTypes", testFollowStreamTypes},
+		{"FollowStreamWaitsOnEmpty", testFollowStreamWaitsOnEmpty},
+		{"FollowStreamHeadersOnly", testFollowStreamHeadersOnly},
+		{"FollowStreamEndsOnCancelWhileWaiting", testFollowStreamEndsOnCancelWhileWaiting},
+		{"FollowStreamEndsOnCancelWhileDelivering", testFollowStreamEndsOnCancelWhileDelivering},
+		{"FollowStreamReleasesOnBreak", testFollowStreamReleasesOnBreak},
+		{"FollowStreamRejectsInvalidType", testFollowStreamRejectsInvalidType},
 		{"GetEvent", testGetEvent},
 		{"GetMissing", testGetMissing},
 	}
@@ -233,6 +242,145 @@ func testScanRejectsInvalidType(t *testing.T, h history) {
 		}
 		if len(entries) != 0 || len(errs) != 1 || !event.IsPermanent(errs[0]) {
 			t.Errorf("scan of type %q yielded %v and errors %v, want one permanent error alone", bad, entries, errs)
+		}
+	}
+}
+
+func followStream(t *testing.T, h history, opts messaging.StreamFollowOptions) *follower {
+	t.Helper()
+	return watch(t, func(ctx context.Context) iter.Seq2[messaging.Entry, error] {
+		return h.FollowStream(ctx, opts)
+	})
+}
+
+func testFollowStreamStoredThenLive(t *testing.T, h history) {
+	first := appended(t, h, "journal.a", 0, ev("1", "t"))
+	other := appended(t, h, "journal.b", 0, ev("other", "t"))
+	publish(t, h, ev("published", "journal.pub"))
+	second := appended(t, h, "journal.a", first, ev("2", "t"))
+
+	f := followStream(t, h, messaging.StreamFollowOptions{})
+	stored := f.expect(t, "1", "other", "published", "2")
+	for i, seq := range map[int]uint64{0: first, 1: other, 3: second} {
+		if stored[i].Sequence != seq {
+			t.Errorf("entry %s has sequence %d, want its append's %d", stored[i].Event.ID, stored[i].Sequence, seq)
+		}
+	}
+	if pub := stored[2].Sequence; pub <= other || pub >= second {
+		t.Errorf("the published entry has sequence %d, want one between %d and %d", pub, other, second)
+	}
+
+	third := appended(t, h, "journal.a", second, ev("3", "t"))
+	publish(t, h, ev("published-live", "journal.pub"))
+	otherLive := appended(t, h, "journal.b", other, ev("other-live", "t"))
+	live := f.expect(t, "3", "published-live", "other-live")
+	if live[0].Sequence != third || live[2].Sequence != otherLive {
+		t.Errorf("the live entries have sequences %d and %d, want their appends' %d and %d", live[0].Sequence, live[2].Sequence, third, otherLive)
+	}
+	if pub := live[1].Sequence; pub <= third || pub >= otherLive {
+		t.Errorf("the live published entry has sequence %d, want one between %d and %d", pub, third, otherLive)
+	}
+}
+
+func testFollowStreamAfter(t *testing.T, h history) {
+	first := appended(t, h, "journal.a", 0, ev("1", "t"))
+	appended(t, h, "journal.b", 0, ev("2", "t"))
+	publish(t, h, ev("3", "journal.pub"))
+	followStream(t, h, messaging.StreamFollowOptions{After: first}).expect(t, "2", "3")
+}
+
+func testFollowStreamTypes(t *testing.T, h history) {
+	first := appended(t, h, "journal.a", 0, ev("1", "t"))
+	other := appended(t, h, "journal.b", 0, ev("other", "t"))
+	publish(t, h, ev("published", "journal.pub"))
+	second := appended(t, h, "journal.a", first, ev("2", "t"))
+
+	named := followStream(t, h, messaging.StreamFollowOptions{Types: []string{"journal.pub", "journal.a"}})
+	every := followStream(t, h, messaging.StreamFollowOptions{})
+	named.expect(t, "1", "published", "2")
+	every.expect(t, "1", "other", "published", "2")
+
+	appended(t, h, "journal.b", other, ev("other-live", "t"))
+	publish(t, h, ev("published-live", "journal.pub"))
+	appended(t, h, "journal.a", second, ev("3", "t"))
+	named.expect(t, "published-live", "3")
+	every.expect(t, "other-live", "published-live", "3")
+}
+
+func testFollowStreamWaitsOnEmpty(t *testing.T, h history) {
+	first := appended(t, h, "journal.a", 0, ev("1", "t"))
+	empty := followStream(t, h, messaging.StreamFollowOptions{Types: []string{"journal.empty"}})
+	caughtUp := followStream(t, h, messaging.StreamFollowOptions{After: first})
+	empty.waits(t)
+	caughtUp.waits(t)
+	appended(t, h, "journal.empty", 0, ev("first-on-empty", "t"))
+	publish(t, h, ev("published", "journal.pub"))
+	empty.expect(t, "first-on-empty")
+	caughtUp.expect(t, "first-on-empty", "published")
+}
+
+func testFollowStreamHeadersOnly(t *testing.T, h history) {
+	full := fullEvent()
+	appended(t, h, "journal.a", 0, full)
+
+	whole := followStream(t, h, messaging.StreamFollowOptions{}).next(t)
+	if !reflect.DeepEqual(whole.Event, full) {
+		t.Errorf("followed whole:\n got %+v\nwant %+v", whole.Event, full)
+	}
+	headers := followStream(t, h, messaging.StreamFollowOptions{HeadersOnly: true}).next(t)
+	want := full
+	want.Data = nil
+	if !reflect.DeepEqual(headers.Event, want) {
+		t.Errorf("followed headers only:\n got %+v\nwant %+v", headers.Event, want)
+	}
+}
+
+func testFollowStreamEndsOnCancelWhileWaiting(t *testing.T, h history) {
+	appended(t, h, "journal.a", 0, ev("1", "t"))
+	f := followStream(t, h, messaging.StreamFollowOptions{})
+	f.expect(t, "1")
+	f.cancel()
+	f.ends(t)
+}
+
+func testFollowStreamEndsOnCancelWhileDelivering(t *testing.T, h history) {
+	appended(t, h, "journal.a", 0, ev("1", "t"))
+	appended(t, h, "journal.b", 0, ev("2", "t"))
+	publish(t, h, ev("3", "journal.pub"))
+	endsOnCancelWhileDelivering(t, func(ctx context.Context) iter.Seq2[messaging.Entry, error] {
+		return h.FollowStream(ctx, messaging.StreamFollowOptions{})
+	})
+}
+
+func testFollowStreamReleasesOnBreak(t *testing.T, h history) {
+	first := appended(t, h, "journal.a", 0, ev("1", "t"))
+	last := appended(t, h, "journal.a", first, ev("2", "t"))
+	for _, err := range h.FollowStream(context.Background(), messaging.StreamFollowOptions{}) {
+		if err != nil {
+			t.Fatalf("FollowStream: %v", err)
+		}
+		break
+	}
+	appendedWithin(t, h, "journal.a", last, ev("after", "t"))
+	followStream(t, h, messaging.StreamFollowOptions{}).expect(t, "1", "2", "after")
+}
+
+func testFollowStreamRejectsInvalidType(t *testing.T, h history) {
+	appended(t, h, "journal.a", 0, ev("1", "t"))
+	for _, bad := range []string{"", "a..b", ".a", "a.", "a.*", "a.>", "a b"} {
+		ctx, cancel := context.WithTimeout(context.Background(), failsafe)
+		var entries []string
+		var errs []error
+		for entry, err := range h.FollowStream(ctx, messaging.StreamFollowOptions{Types: []string{"journal.a", bad}}) {
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			entries = append(entries, entry.Event.ID)
+		}
+		cancel()
+		if len(entries) != 0 || len(errs) != 1 || !event.IsPermanent(errs[0]) {
+			t.Errorf("FollowStream of type %q yielded %v and errors %v, want one permanent error alone", bad, entries, errs)
 		}
 	}
 }

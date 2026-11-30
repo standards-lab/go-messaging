@@ -1,7 +1,7 @@
 // Package messaging is the standard tier's broker operations: publishing an
 // event, subscribing to events as a reactor source, appending to, reading
-// back, and following a subject of the broker's stream, reading the stream
-// across subjects, and holding durable jobs in a work queue.
+// back, and following a subject of the broker's stream, reading and
+// following the stream across subjects, and holding durable jobs in a work queue.
 //
 // The package exports:
 //
@@ -16,9 +16,11 @@
 //     [ErrConflict], the error of an append whose expected sequence is not
 //     the subject's last
 //   - [History], which scans the broker's stream across subjects as
-//     [Entry] values and gets one event by its stream sequence;
-//     [ScanOptions], which shapes what a scan yields; and [ErrNotFound],
-//     the error of a get at a sequence the stream does not hold
+//     [Entry] values, follows it across subjects as its events are stored,
+//     and gets one event by its stream sequence; [ScanOptions], which
+//     shapes what a scan yields; [StreamFollowOptions], which shapes what a
+//     stream follow yields; and [ErrNotFound], the error of a get at a
+//     sequence the stream does not hold
 //   - [Queue], which holds durable jobs until a worker acknowledges or the
 //     queue dead-letters them; [Worker], a durable group of workers on it,
 //     with [Worker.Validate], [Worker.Normalize], the form a provider

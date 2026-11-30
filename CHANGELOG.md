@@ -7,6 +7,18 @@ only; the `postgres` and `nats` sub-modules keep their own.
 
 ## [Unreleased]
 
+### Added
+
+- `History.FollowStream`, which yields the stream's events after a sequence, on the types it
+  names or on every subject, the stored ones first and then each as it is stored, published and
+  appended alike, until its context ends, and `StreamFollowOptions`, with `Types`, `After`, and
+  `HeadersOnly`, which yields each event without its `Data`. A stream follow waits when nothing
+  is past its sequence, ends without an error when its context does, and yields a type that
+  breaks `CheckType` as its only error, marked `event.Permanent`. **Breaking** for any other
+  `History` implementer, which must add `FollowStream`.
+- `memory.Broker.FollowStream`, which every publish and append wakes, and the stream follow cases
+  in `messagingtest.RunHistory`, which every history provider now passes.
+
 ### Changed
 
 - `Journal.Read` and `History.Scan` state what a cancelled read or scan yields: when its context

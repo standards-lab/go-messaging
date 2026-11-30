@@ -29,15 +29,24 @@ func TestHistoryConformance(t *testing.T) {
 }
 
 func (n namespaced) Scan(ctx context.Context, opts messaging.ScanOptions) iter.Seq2[messaging.Entry, error] {
-	types := make([]string, len(opts.Types))
-	for i, typ := range opts.Types {
-		types[i] = typ
+	opts.Types = n.types(opts.Types)
+	return n.Broker.Scan(ctx, opts)
+}
+
+func (n namespaced) FollowStream(ctx context.Context, opts messaging.StreamFollowOptions) iter.Seq2[messaging.Entry, error] {
+	opts.Types = n.types(opts.Types)
+	return n.Broker.FollowStream(ctx, opts)
+}
+
+func (n namespaced) types(types []string) []string {
+	named := make([]string, len(types))
+	for i, typ := range types {
+		named[i] = typ
 		if typ != "" {
-			types[i] = n.prefix + "." + typ
+			named[i] = n.prefix + "." + typ
 		}
 	}
-	opts.Types = types
-	return n.Broker.Scan(ctx, opts)
+	return named
 }
 
 func TestScanYieldsUndecodableAndStops(t *testing.T) {

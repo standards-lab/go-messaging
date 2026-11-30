@@ -382,11 +382,18 @@ type follower struct {
 
 func follow(t *testing.T, j journal, subject string, after uint64, opts messaging.FollowOptions) *follower {
 	t.Helper()
+	return watch(t, func(ctx context.Context) iter.Seq2[messaging.Entry, error] {
+		return j.Follow(ctx, subject, after, opts)
+	})
+}
+
+func watch(t *testing.T, entries func(context.Context) iter.Seq2[messaging.Entry, error]) *follower {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	f := &follower{got: make(chan followed, 64), cancel: cancel}
 	go func() {
 		defer close(f.got)
-		for entry, err := range j.Follow(ctx, subject, after, opts) {
+		for entry, err := range entries(ctx) {
 			f.got <- followed{entry, err}
 		}
 	}()
@@ -435,6 +442,22 @@ func (f *follower) expect(t *testing.T, want ...string) []messaging.Entry {
 		t.Fatalf("followed %v, want %v", got, want)
 	}
 	return entries
+}
+
+func (f *follower) waits(t *testing.T) {
+	t.Helper()
+	select {
+	case r, ok := <-f.got:
+		switch {
+		case !ok:
+			t.Fatal("the follow ended, want it to wait")
+		case r.err != nil:
+			t.Fatalf("the follow yielded %v, want it to wait", r.err)
+		default:
+			t.Fatalf("the follow yielded %s, want it to wait", r.entry.Event.ID)
+		}
+	case <-time.After(quiet):
+	}
 }
 
 func (f *follower) ends(t *testing.T) {
@@ -535,6 +558,13 @@ func testFollowEndsOnCancelWhileDelivering(t *testing.T, j journal) {
 	first := appended(t, j, "journal.a", 0, ev("1", "t"))
 	second := appended(t, j, "journal.a", first, ev("2", "t"))
 	appended(t, j, "journal.a", second, ev("3", "t"))
+	endsOnCancelWhileDelivering(t, func(ctx context.Context) iter.Seq2[messaging.Entry, error] {
+		return j.Follow(ctx, "journal.a", 0, messaging.FollowOptions{})
+	})
+}
+
+func endsOnCancelWhileDelivering(t *testing.T, entries func(context.Context) iter.Seq2[messaging.Entry, error]) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	type outcome struct {
@@ -544,7 +574,7 @@ func testFollowEndsOnCancelWhileDelivering(t *testing.T, j journal) {
 	done := make(chan outcome, 1)
 	go func() {
 		var o outcome
-		for entry, err := range j.Follow(ctx, "journal.a", 0, messaging.FollowOptions{}) {
+		for entry, err := range entries(ctx) {
 			if err != nil {
 				o.errs = append(o.errs, err)
 				continue
