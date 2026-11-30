@@ -189,6 +189,31 @@ func TestScanDuplicateTypes(t *testing.T) {
 	}
 }
 
+func TestScanWithoutTypesReadsOnlyThePrefix(t *testing.T) {
+	url := natstest.Open(t)
+	stream, ns := natstest.Scratch(t, url)
+	own, other := ns+".own", ns+".other"
+	createStream(t, jetStream(t, url), stream, own+".>", other+".>")
+	b := started(t, nats.Config{URL: url, Stream: stream, Prefix: own})
+	outside := started(t, nats.Config{URL: url, Stream: stream, Prefix: other})
+	publish(t, b, event.Event{ID: "1", Source: "/test", Type: own + ".t"})
+	publish(t, outside, event.Event{ID: "2", Source: "/test", Type: other + ".t"})
+	publish(t, b, event.Event{ID: "3", Source: "/test", Type: own + ".t"})
+	publish(t, outside, event.Event{ID: "4", Source: "/test", Type: other + ".t"})
+	ctx, cancel := context.WithTimeout(t.Context(), failsafe)
+	defer cancel()
+	var got []string
+	for entry, err := range b.Scan(ctx, messaging.ScanOptions{}) {
+		if err != nil {
+			t.Fatalf("Scan: %v", err)
+		}
+		got = append(got, entry.Event.ID)
+	}
+	if want := []string{"1", "3"}; !slices.Equal(got, want) {
+		t.Errorf("scan with no types on a stream wider than %s.>: %v, want %v", own, got, want)
+	}
+}
+
 func TestGetNotHeld(t *testing.T) {
 	b, url, stream, prefix := ownerBroker(t)
 	js := jetStream(t, url)

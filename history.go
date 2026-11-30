@@ -15,7 +15,7 @@ var ErrNotFound = errors.New("messaging: no event at the sequence")
 type ScanOptions struct {
 	// Types limits the scan to the events on these subjects: a published
 	// event's type, or the subject an event was appended on. Empty reads
-	// every subject.
+	// every subject; on NATS, every subject under the broker's prefix.
 	Types []string
 	// After is the stream sequence the scan starts after, 0 for the
 	// stream's beginning.

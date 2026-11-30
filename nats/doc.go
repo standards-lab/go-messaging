@@ -58,7 +58,8 @@
 // consumer's type filter matches the subject. [Broker.Read] reads such a
 // subject, under Prefix as well, and [Broker.Follow] follows one.
 // [Broker.Scan] reads the subjects its types name, each under Prefix, or
-// every subject of the stream when it names none.
+// every subject under Prefix, Prefix.>, when it names none, even on a stream
+// whose subjects are wider.
 //
 // # Following
 //

@@ -441,9 +441,10 @@ func (b *Broker) follow(ctx context.Context, subject string, after uint64, opts 
 
 // Scan yields the stream's events after [messaging.ScanOptions.After] and
 // before [messaging.ScanOptions.Before], on the subjects
-// [messaging.ScanOptions.Types] names or on every subject of the stream when
-// it is empty, in sequence order, each with its stream sequence; it
-// implements [messaging.History.Scan]. It looks up the last message on those
+// [messaging.ScanOptions.Types] names or on Prefix.> when it is empty, in
+// sequence order, each with its stream sequence; it implements
+// [messaging.History.Scan]. A stream whose subjects are wider than Prefix.>
+// yields only the events under Prefix. It looks up the last message on those
 // subjects once, when the iteration begins, and reads through one ordered
 // consumer filtered on them, from the sequence after After, up to that
 // message's sequence or the one before Before, whichever comes first, so an
@@ -481,6 +482,9 @@ func (b *Broker) scan(ctx context.Context, opts messaging.ScanOptions, yield fun
 		return ErrNotStarted
 	}
 	subjects := slices.Compact(slices.Sorted(slices.Values(opts.Types)))
+	if len(subjects) == 0 {
+		subjects = []string{b.cfg.Prefix + ".>"}
+	}
 	end, err := c.last(ctx, subjects)
 	if err != nil {
 		return fmt.Errorf("nats: scan: %w", err)
@@ -523,9 +527,6 @@ func (b *Broker) scan(ctx context.Context, opts messaging.ScanOptions, yield fun
 }
 
 func (c *conn) last(ctx context.Context, subjects []string) (uint64, error) {
-	if len(subjects) == 0 {
-		subjects = c.stream.CachedInfo().Config.Subjects
-	}
 	var last uint64
 	for _, subject := range subjects {
 		m, err := c.stream.GetLastMsgForSubject(ctx, subject)

@@ -361,7 +361,9 @@ context ends, the scan yields an error wrapping the context's error, once, and e
 another event. `History`'s documentation states the rest of what a scan yields.
 
 On NATS, a scan reads through one ordered consumer filtered on its types and deletes the consumer
-when it ends, whether it reached the end, failed, or was stopped early. It also refuses, as
+when it ends, whether it reached the end, failed, or was stopped early. A scan that names no types
+reads every subject under the broker's `Prefix`, `<prefix>.>`, and nothing else, even on a stream
+whose subjects are wider. It also refuses, as
 `event.Permanent`, a type outside the broker's `Prefix`. A scan with nothing in its range creates
 no consumer. `Get` reads the stream's message at the sequence, so a message deleted, expired by
 `MaxAge`, or purged is not found. Before `Start`, a scan whose types pass those checks yields

@@ -7,6 +7,13 @@ changelog covers this sub-module only; the base module keeps its own.
 
 ## [Unreleased]
 
+### Fixed
+
+- `Broker.Scan` with no types reads only `Prefix.>`: it takes the last message it stops at, and
+  its consumer's filter, from `Prefix.>`. Before, it read every subject of the stream, so a
+  non-owner bound to a stream whose subjects are wider than `Prefix.>` scanned events outside its
+  prefix.
+
 ### Changed
 
 - `Broker.Read` checks its context after each message and, once the context has ended, yields
