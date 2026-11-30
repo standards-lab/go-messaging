@@ -314,9 +314,9 @@ func wrongLastSequence(err error) bool {
 // it, the read ends at the subject's last message before it. A subject with
 // no message, or whose last sequence is at or before after, yields nothing
 // and creates no consumer. A message that does not decode yields its error
-// and ends the read, and so does ctx's end, before the next event. The
-// consumer is deleted when the read ends, whether it reached the end,
-// failed, or was stopped early.
+// and ends the read. When ctx ends, the read yields ctx's error, wrapped,
+// once and ends, before the next event. The consumer is deleted when the
+// read ends, whether it reached the end, failed, or was stopped early.
 //
 // Whether or not the broker is started, Read yields as its single error a
 // subject that breaks [messaging.CheckType], and a subject outside Prefix
@@ -416,17 +416,16 @@ func (b *Broker) follow(ctx context.Context, subject string, after uint64, opts 
 // empty, in sequence order, each with its stream sequence: first those
 // stored, then each as it is stored, until ctx ends; it implements
 // [messaging.History.FollowStream]. A stream whose subjects are wider than
-// Prefix.> yields only the events under Prefix. It reads through one
-// ordered consumer filtered on those subjects, as [Broker.Follow] reads
-// through one filtered on its subject, and so re-creates a lost consumer
-// after the last event yielded, so no event is lost or repeated, retrying
-// without limit until ctx ends, so a deleted stream never yields an error;
-// delivers headers only under [messaging.StreamFollowOptions.HeadersOnly],
-// so each event has a nil Data; ends without an error when ctx ends,
-// whether it is waiting, re-creating its consumer, or still yielding stored
-// events; and deletes its consumer when it ends, whether ctx ended, it
-// failed, or it was stopped early. A message that does not decode yields
-// its error and ends the follow.
+// Prefix.> yields only the events under Prefix. It reads through one ordered
+// consumer filtered on those subjects, which delivers headers only under
+// [messaging.StreamFollowOptions.HeadersOnly], so each event has a nil Data.
+// It re-creates a lost consumer as [Broker.Follow] does, after the last
+// event yielded, so no event is lost or repeated, retrying without limit
+// until ctx ends: a deleted stream never yields an error. When ctx ends the
+// follow ends without an error, whether it is waiting, re-creating its
+// consumer, or still yielding stored events. A message that does not decode
+// yields its error and ends the follow. The consumer is deleted when the
+// follow ends, whether ctx ended, it failed, or it was stopped early.
 //
 // Whether or not the broker is started, FollowStream yields as its single
 // error, marked by [event.Permanent], a type that breaks

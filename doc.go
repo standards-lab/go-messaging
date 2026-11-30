@@ -1,7 +1,8 @@
 // Package messaging is the standard tier's broker operations: publishing an
 // event, subscribing to events as a reactor source, appending to, reading
 // back, and following a subject of the broker's stream, reading and
-// following the stream across subjects, and holding durable jobs in a work queue.
+// following the stream across subjects, and holding durable jobs in a work
+// queue.
 //
 // The package exports:
 //

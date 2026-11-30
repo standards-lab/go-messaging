@@ -34,7 +34,6 @@ changelog covers this sub-module only; the base module keeps its own.
   passes the new `ReadEndsOnCancel` and `ScanEndsOnCancel` conformance cases.
 - `go.mod` replaces the `go-messaging` requirement with the repository's working tree until the
   next go-messaging release, so the integration suite runs the new conformance cases.
-
 - The tests sit in the package's `test/` directory as an external test package, the
   integration suite included; `natstest`'s in `natstest/test/`. No exported API changes.
 
