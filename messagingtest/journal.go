@@ -514,6 +514,8 @@ func testFollowWaitsOnEmpty(t *testing.T, j journal) {
 	first := appended(t, j, "journal.a", 0, ev("1", "t"))
 	empty := follow(t, j, "journal.empty", 0, messaging.FollowOptions{})
 	caughtUp := follow(t, j, "journal.a", first, messaging.FollowOptions{})
+	empty.waits(t)
+	caughtUp.waits(t)
 	appended(t, j, "journal.empty", 0, ev("first-on-empty", "t"))
 	appended(t, j, "journal.a", first, ev("2", "t"))
 	empty.expect(t, "first-on-empty")

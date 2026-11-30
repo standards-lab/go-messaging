@@ -29,7 +29,8 @@ only; the `postgres` and `nats` sub-modules keep their own.
   and obey it; before, they ignored the context and ran to their end. `messagingtest.RunJournal`
   gains `ReadEndsOnCancel` and `messagingtest.RunHistory` gains `ScanEndsOnCancel`, which a
   provider passes by obeying the contract.
-
+- `messagingtest.RunJournal`'s `FollowWaitsOnEmpty` watches a quiet window before its appends,
+  so a follow that ends or yields instead of waiting fails it.
 - Each package's tests sit in its `test/` directory as an external test package
   (`<pkg>/test/*_test.go`). The `memory` tests that use the `export_test.go` hooks stay beside
   it, and the fixtures the `memory` package's two test packages share sit in
