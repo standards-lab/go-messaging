@@ -11,13 +11,13 @@ only; the `postgres` and `nats` sub-modules keep their own.
 
 ### Added
 
-- `History.FollowStream`, which yields the stream's events after a sequence, on the types it
-  names or on every subject, the stored ones first and then each as it is stored, published and
-  appended alike, until its context ends, and `StreamFollowOptions`, with `Types`, `After`, and
-  `HeadersOnly`, which yields each event without its `Data`. A stream follow waits when nothing
-  is past its sequence, ends without an error when its context does, and yields a type that
-  breaks `CheckType` as its only error, marked `event.Permanent`. **Breaking** for any other
-  `History` implementer, which must add `FollowStream`.
+- `History.FollowStream` and its `StreamFollowOptions`, with `Types`, `After`, and `HeadersOnly`.
+  A stream follow yields the stream's events after `After`, on the types it names or on every
+  subject, the stored ones first and then each as it is stored, published and appended alike,
+  until its context ends. `HeadersOnly` yields each event without its `Data`. A stream follow
+  waits when nothing is past its sequence, ends without an error when its context does, and
+  yields a type that breaks `CheckType` as its only error, marked `event.Permanent`.
+  **Breaking** for any other `History` implementer, which must add `FollowStream`.
 - `memory.Broker.FollowStream`, which every publish and append wakes, and the stream follow cases
   in `messagingtest.RunHistory`, which every history provider now passes.
 
@@ -25,8 +25,8 @@ only; the `postgres` and `nats` sub-modules keep their own.
 
 - `Journal.Read` and `History.Scan` state what a cancelled read or scan yields: when its context
   ends, it yields an error wrapping the context's error, once, and ends, yielding no further
-  event. `memory.Broker.Read` and `memory.Broker.Scan` now check their context before each event
-  and obey it; before, they ignored the context and ran to their end. `messagingtest.RunJournal`
+  event. `memory.Broker.Read` and `memory.Broker.Scan` now check their context before each event;
+  before, they ignored the context and ran to their end. `messagingtest.RunJournal`
   gains `ReadEndsOnCancel` and `messagingtest.RunHistory` gains `ScanEndsOnCancel`, which a
   provider passes by obeying the contract.
 - `messagingtest.RunJournal`'s `FollowWaitsOnEmpty` watches a quiet window before its appends,

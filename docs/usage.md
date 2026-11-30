@@ -373,7 +373,7 @@ at the sequence, so a message deleted, expired by `MaxAge`, or purged is not fou
 `History.FollowStream` follows the stream across subjects as `Journal.Follow` follows one subject:
 it yields the events stored after `After`, then each event as it is stored, published or appended
 alike, until its context ends. A service that keeps a live view of what happens, such as a
-chat's activity feed, scans up to a cursor and then follows from it:
+chat's activity feed, follows the stream from its cursor, the last sequence it handled:
 
 ```go
 opts := messaging.StreamFollowOptions{
@@ -391,19 +391,20 @@ for entry, err := range broker.FollowStream(ctx, opts) {
 ```
 
 A stream follow yields each event with its stream sequence, in sequence order, only on the types
-it names, or on every subject when it names none; with nothing past `After` it waits.
-`HeadersOnly` leaves each event's `Data` nil; the zero value yields each event whole. When the
-context ends, the loop ends without yielding an error, as a subject's follow does, so a caller
-that needs the reason checks `ctx.Err()`. Breaking out of the loop releases what the follow holds.
-A follow that names a type breaking `messaging.CheckType` yields that as its single error, marked
-`event.Permanent`. `History`'s documentation states the rest of what a stream follow yields.
+it names, or on every subject when it names none, and waits when nothing on those subjects is past
+`After`. `HeadersOnly` leaves each event's `Data` nil; the zero value yields each event whole.
+When the context ends, the loop ends without yielding an error, as a subject's follow does, so a
+caller that needs the reason checks `ctx.Err()`. Breaking out of the loop releases what the
+follow holds. A follow that names a type breaking `messaging.CheckType` yields that as its single
+error, marked `event.Permanent`. `History`'s documentation states the rest of what a stream follow
+yields.
 
 On NATS, a stream follow reads through one ordered consumer filtered on its types, or on
-`<prefix>.>` when it names none, so it never yields an event outside the broker's `Prefix`. Like a
-subject's follow, it survives the server deleting its consumer, re-creating it after the last event
-yielded, and deletes the consumer when it ends. It refuses, as `event.Permanent`, a type outside
-the broker's `Prefix`, and, before `Start`, a stream follow whose types pass those checks yields
-`nats.ErrNotStarted`.
+`<prefix>.>` when it names none, so it never yields an event outside the broker's `Prefix`. When
+the server deletes the consumer, the follow re-creates it after the last event yielded, as a
+subject's follow does, and it deletes the consumer when it ends. It refuses, as `event.Permanent`,
+a type outside the broker's `Prefix`. Before `Start`, a stream follow whose types pass those checks
+yields `nats.ErrNotStarted`.
 
 ## The work queue
 
