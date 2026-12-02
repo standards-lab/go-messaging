@@ -464,7 +464,16 @@ On NATS, a follow asks the server for the stream's info each time it creates its
 start and whenever it re-creates the consumer. Deleting the stream deletes the consumer, so the
 follow re-creates it, finds the stream missing or with a new `Created`, and ends. A connection
 loss on a stream that still exists, with the same `Created`, keeps the follow retrying until the
-server answers.
+server answers. A follow that has caught up and waits pulls with a one-second heartbeat, so it
+notices within seconds that its stream was deleted or recreated, as one that is yielding events
+does.
+
+A consumer's or a worker's durable consumer goes with its stream too, and its source binds it
+again, with the same configuration, on the stream as it now is: the service keeps running across
+a recreation. The new consumer starts on the new stream where its configuration says: a
+subscription's per its `Start`, a worker's at the first job stored. The source reports the rebind
+to the runtime's hook as a `source` failure. A stream deleted and not created again within two
+seconds ends the source with its error, as before.
 
 `memory.Broker.Recreate` replaces the memory broker's log with an empty one, for a test of what
 follows a recreated stream or a development reset, and every memory follow ends with the same

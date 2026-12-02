@@ -28,13 +28,16 @@ const (
 	pullWait            = time.Second
 	settleWait          = 5 * time.Second
 	retryWait           = 100 * time.Millisecond
+	rebindWait          = 2 * time.Second
 	failuresBeforeCheck = 3
 )
 
 // Subscribe validates sub, and that each of its types is under Prefix, as
 // every type the stream captures is, and returns a source that binds its
-// durable consumer at its first Receive. The source passes report each
-// error it survives; a nil report discards them.
+// durable consumer at its first Receive, and binds it again, with the same
+// configuration, when the consumer is deleted while its stream exists, as
+// on a recreated stream. The source passes report each error it survives,
+// and each rebind; a nil report discards them.
 func (b *Broker) Subscribe(sub messaging.Subscription, report messaging.Report) (reactor.Source[event.Event], error) {
 	if err := sub.Validate(); err != nil {
 		return nil, err
@@ -115,8 +118,13 @@ func (p *puller) receive(ctx context.Context, c *conn, deliver func(context.Cont
 		case empty(err) && c.nc.IsConnected():
 			failures = 0
 			p.ready.Store(true)
-		case errors.Is(err, natsgo.ErrConnectionClosed), errors.Is(err, jetstream.ErrConsumerDeleted):
+		case errors.Is(err, natsgo.ErrConnectionClosed):
 			return fmt.Errorf("nats: receive %s: %w", p.name, err)
+		case errors.Is(err, jetstream.ErrConsumerDeleted):
+			failures = 0
+			if cons, err = p.rebind(ctx, c, err); cons == nil {
+				return err
+			}
 		case empty(err) && c.nc.IsClosed():
 			return fmt.Errorf("nats: receive %s: %w", p.name, natsgo.ErrConnectionClosed)
 		default:
@@ -128,16 +136,37 @@ func (p *puller) receive(ctx context.Context, c *conn, deliver func(context.Cont
 			failures++
 			if c.nc.IsConnected() && (errors.Is(err, natsgo.ErrNoResponders) || failures >= failuresBeforeCheck) {
 				if cause := gone(ctx, cons); cause != nil {
-					return fmt.Errorf("nats: receive %s: %w", p.name, cause)
+					failures = 0
+					if cons, err = p.rebind(ctx, c, cause); cons == nil {
+						return err
+					}
+					continue
 				}
 			}
-			select {
-			case <-ctx.Done():
-			case <-time.After(retryWait):
-			}
+			pause(ctx, retryWait)
 		}
 	}
 	return nil
+}
+
+func (p *puller) rebind(ctx context.Context, c *conn, cause error) (jetstream.Consumer, error) {
+	p.ready.Store(false)
+	deadline := time.Now().Add(rebindWait)
+	for {
+		cons, err := c.js.CreateConsumer(ctx, p.stream, p.cfg)
+		switch {
+		case err == nil:
+			p.reportf(ctx, "consumer lost, bound again on stream %s: %w", p.stream, cause)
+			return cons, nil
+		case ctx.Err() != nil:
+			return nil, nil
+		case !errors.Is(err, jetstream.ErrStreamNotFound) || !time.Now().Before(deadline):
+			return nil, fmt.Errorf("nats: receive %s: %w: rebind: %w", p.name, cause, err)
+		}
+		if !pause(ctx, retryWait) {
+			return nil, nil
+		}
+	}
 }
 
 func empty(err error) bool {

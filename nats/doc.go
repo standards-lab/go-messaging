@@ -71,8 +71,10 @@
 // loses it. Each time it creates the consumer it checks the stream's info,
 // and a stream deleted or recreated ends the follow with
 // [messaging.ErrStreamReplaced]; its doc states what a follow yields across
-// a loss. [Broker.FollowStream] reads the same way, through one ephemeral
-// consumer filtered on its types.
+// a loss. It pulls with a five-second expiry and a one-second heartbeat, so
+// a follow that has caught up and waits notices within seconds that its
+// consumer is gone with its stream. [Broker.FollowStream] reads the same
+// way, through one ephemeral consumer filtered on its types.
 //
 // # Scanning
 //
@@ -92,9 +94,13 @@
 // seconds and is not ready until a pull succeeds again. Receive fails with
 // [ErrNotStarted] before the broker's Start, and when the binding fails, as
 // when the Name's consumer has another configuration; it ends with an error
-// when the connection closes or the consumer or its stream is deleted. A
-// message it cannot decode, or whose metadata does not parse, is terminated
-// and reported. A handler error never ends Receive.
+// when the connection closes, or when its stream is deleted and not created
+// again within two seconds. When its consumer is deleted, alone or with a
+// stream that is created again, the source creates the consumer again with
+// the same configuration, which starts per its deliver policy on the stream
+// as it now is, reports the rebind, and goes on receiving. A message it
+// cannot decode, or whose metadata does not parse, is terminated and
+// reported. A handler error never ends Receive.
 //
 // # Work queues
 //
@@ -111,8 +117,8 @@
 // once.
 //
 // The workers subscribed under one Name share one durable pull consumer on
-// their subject, which the source binds at its first Receive; each pulls one
-// job at a time. A work-queue stream refuses a second consumer whose subject
+// their subject, which the source binds at its first Receive, and binds
+// again as a broker's source does; each pulls one job at a time. A work-queue stream refuses a second consumer whose subject
 // overlaps the first's, so one worker group takes each subject. While the
 // handler runs, the source extends the delivery four times per AckWait, and
 // when no extension is answered for AckWait it ends the handler's context,

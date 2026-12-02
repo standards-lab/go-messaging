@@ -281,7 +281,7 @@ func TestSourceReportsUndecodable(t *testing.T) {
 	}
 }
 
-func TestSourceDeletedConsumerEndsReceive(t *testing.T) {
+func TestSourceRebindsDeletedConsumer(t *testing.T) {
 	b, url, stream, prefix := ownerBroker(t)
 	var r reports
 	src, err := b.Subscribe(messaging.Subscription{Name: "doomed"}, r.report)
@@ -289,9 +289,17 @@ func TestSourceDeletedConsumerEndsReceive(t *testing.T) {
 		t.Fatal(err)
 	}
 	handling, release := make(chan struct{}), make(chan struct{})
-	done := receive(t, src, func(context.Context, event.Event) error {
-		close(handling)
-		<-release
+	got := make(chan string, 16)
+	done := receive(t, src, func(_ context.Context, e event.Event) error {
+		if e.ID == "d" {
+			select {
+			case <-handling:
+			default:
+				close(handling)
+				<-release
+			}
+		}
+		got <- e.ID
 		return nil
 	})
 	eventually(t, "the source to be ready", src.Ready)
@@ -307,21 +315,73 @@ func TestSourceDeletedConsumerEndsReceive(t *testing.T) {
 		t.Fatal(err)
 	}
 	close(release)
-	err = ended(t, done, "its consumer was deleted")
-	if err == nil {
-		t.Error("Receive returned nil after its consumer was deleted")
-	}
-	t.Logf("Receive: %v", err)
-	if src.Ready() {
-		t.Error("the source reports ready after Receive ended")
-	}
-	acked := false
-	for _, e := range r.seen() {
-		t.Logf("reported: %v", e)
-		acked = acked || strings.Contains(e.Error(), "acknowledge")
-	}
-	if !acked {
+	eventually(t, "the source to report its rebind", func() bool { return reported(r.seen(), "bound again") })
+	publish(t, b, event.Event{ID: "after", Source: "/test", Type: prefix + ".t"})
+	awaitID(t, got, done, "after")
+	if !reported(r.seen(), "acknowledge") {
 		t.Error("the acknowledgement to a deleted consumer was not reported")
+	}
+	consumerInfo(t, jetStream(t, url), stream, "doomed")
+}
+
+func TestSourceRebindsOnRecreatedStream(t *testing.T) {
+	for name, hold := range map[string]bool{"while pulling": false, "while handling": true} {
+		t.Run(name, func(t *testing.T) {
+			b, url, stream, prefix := ownerBroker(t)
+			var r reports
+			src, err := b.Subscribe(messaging.Subscription{Name: "reborn"}, r.report)
+			if err != nil {
+				t.Fatal(err)
+			}
+			handling, release := make(chan struct{}), make(chan struct{})
+			got := make(chan string, 16)
+			done := receive(t, src, func(_ context.Context, e event.Event) error {
+				if e.ID == "held" {
+					close(handling)
+					<-release
+				}
+				got <- e.ID
+				return nil
+			})
+			eventually(t, "the source to be ready", src.Ready)
+			if hold {
+				publish(t, b, event.Event{ID: "held", Source: "/test", Type: prefix + ".t"})
+				select {
+				case <-handling:
+				case <-time.After(failsafe):
+					t.Fatal("timed out waiting for the handler")
+				}
+			}
+			recreateStream(t, jetStream(t, url), stream)
+			close(release)
+			eventually(t, "the source to report its rebind", func() bool { return reported(r.seen(), "bound again") })
+			publish(t, b, event.Event{ID: "new", Source: "/test", Type: prefix + ".t"})
+			awaitID(t, got, done, "new")
+			for _, e := range r.seen() {
+				t.Logf("reported: %v", e)
+			}
+		})
+	}
+}
+
+func reported(errs []error, what string) bool {
+	return slices.ContainsFunc(errs, func(err error) bool { return strings.Contains(err.Error(), what) })
+}
+
+func awaitID(t *testing.T, got <-chan string, done <-chan error, want string) {
+	t.Helper()
+	deadline := time.After(failsafe)
+	for {
+		select {
+		case id := <-got:
+			if id == want {
+				return
+			}
+		case err := <-done:
+			t.Fatalf("Receive ended with %v before %s was delivered", err, want)
+		case <-deadline:
+			t.Fatalf("timed out waiting for %s", want)
+		}
 	}
 }
 

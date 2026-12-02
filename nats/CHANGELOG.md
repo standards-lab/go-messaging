@@ -7,6 +7,22 @@ changelog covers this sub-module only; the base module keeps its own.
 
 ## [Unreleased]
 
+### Fixed
+
+- `Broker.Follow` and `Broker.FollowStream` notice a deleted or recreated stream while they wait,
+  having caught up, and end with `messaging.ErrStreamReplaced` within a few seconds, as a follow
+  that is yielding events does. Before, a follow whose pull reached the server after its consumer
+  was gone, as after a reconnect, waited out nats.go's defaults, a thirty-second expiry and a
+  fifteen-second heartbeat, before it re-created its consumer and checked the stream. Each follow
+  now pulls with a five-second expiry and a one-second heartbeat, so the missed heartbeat ends
+  the wait within two seconds.
+- A source from `Broker.Subscribe` or `Queue.Subscribe` whose durable consumer is deleted while
+  its stream exists, as when the stream is deleted and created again, binds the consumer again
+  with the same configuration, reports the rebind, and goes on receiving; the new consumer starts
+  per its deliver policy on the stream as it now is. Before, `Receive` ended with
+  `nats: receive <name>: nats: consumer deleted`, which failed the reactor and its service. A
+  stream deleted and not created again within two seconds still ends `Receive` with its error.
+
 ## [v0.10.0] - 2026-12-02
 
 ### Added
