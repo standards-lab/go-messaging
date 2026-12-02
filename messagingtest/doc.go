@@ -68,7 +68,10 @@
 // nothing that blocks an append; and a type that breaks [messaging.CheckType]
 // is its one error, marked permanent. The get's cases prove that a sequence
 // returns its event whole, and that one the stream never stored fails with
-// [messaging.ErrNotFound], naming the sequence.
+// [messaging.ErrNotFound], naming the sequence. The info case proves that
+// the stream's creation time is set, in UTC, and the same across calls, and
+// that its last sequence is 0 on an empty stream and then the last event
+// appended or published.
 //
 // The queue's cases run each worker's source directly, as its Receive,
 // because a reactor detaches its handlers from the source's cancellation and

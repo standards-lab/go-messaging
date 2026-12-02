@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"iter"
+	"time"
 )
 
 // ErrNotFound is the error [History.Get] wraps when the stream holds no
@@ -44,9 +45,20 @@ type StreamFollowOptions struct {
 	HeadersOnly bool
 }
 
+// StreamInfo describes the broker's stream as [History.Info] reports it.
+type StreamInfo struct {
+	// Created is when the stream was created, in UTC. It changes whenever
+	// the stream is recreated.
+	Created time.Time
+	// LastSequence is the stream's last stored sequence, 0 when the stream
+	// is empty.
+	LastSequence uint64
+}
+
 // History reads the broker's stream across subjects, as a [Journal] reads
 // one subject, follows it across subjects as its events are stored, and
-// fetches one event by its stream sequence.
+// fetches one event by its stream sequence, and reports the stream's
+// creation time and last sequence.
 // It sits beside [Broker] and [Journal], on the same stream: a provider
 // implements it there, and it reads published and appended events alike.
 type History interface {
@@ -84,4 +96,9 @@ type History interface {
 	// the stream never stored, or no longer holds, fails with an error
 	// wrapping [ErrNotFound] that names seq.
 	Get(ctx context.Context, seq uint64) (Entry, error)
+	// Info returns the stream's [StreamInfo]: when it was created, in UTC,
+	// and its last stored sequence, 0 when it is empty. Created is the same
+	// on every call until the stream is recreated, so a caller that holds
+	// sequences can tell they no longer name the same events.
+	Info(ctx context.Context) (StreamInfo, error)
 }

@@ -13,8 +13,9 @@
 //     events are stored; and a [messaging.History] on the same stream, with
 //     [Broker.Scan], which reads the stream across subjects,
 //     [Broker.FollowStream], which follows the stream across subjects as
-//     its events are stored, and [Broker.Get], which returns the event at a
-//     stream sequence
+//     its events are stored, [Broker.Get], which returns the event at a
+//     stream sequence, and [Broker.Info], which reports the stream's
+//     creation time and last sequence
 //   - [Config], the service's nats block, with [Config.Merge],
 //     [Config.Finalize], and [Config.Validate]; and [DefaultURL], the server
 //     Finalize fills in

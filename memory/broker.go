@@ -26,6 +26,7 @@ type Broker struct {
 	consumers map[string]*consumer
 	seen      map[identity]seen
 	wake      chan struct{}
+	created   time.Time
 }
 
 type identity struct{ source, id string }
@@ -42,9 +43,15 @@ type message struct {
 	body    []byte
 }
 
-// New returns an empty broker.
+// New returns an empty broker, created now: the time [Broker.Info]
+// reports.
 func New() *Broker {
-	return &Broker{consumers: map[string]*consumer{}, seen: map[identity]seen{}, wake: make(chan struct{})}
+	return &Broker{
+		consumers: map[string]*consumer{},
+		seen:      map[identity]seen{},
+		wake:      make(chan struct{}),
+		created:   time.Now().UTC(),
+	}
 }
 
 var (
@@ -273,6 +280,15 @@ func (b *Broker) Get(_ context.Context, seq uint64) (messaging.Entry, error) {
 		return messaging.Entry{}, fmt.Errorf("memory: get %d: %w", seq, err)
 	}
 	return messaging.Entry{Event: e, Sequence: seq}, nil
+}
+
+// Info returns when [New] made the broker, in UTC, and the log's last
+// sequence, 0 when it is empty, as [messaging.History] describes. A broker
+// is never recreated, so Created never changes.
+func (b *Broker) Info(context.Context) (messaging.StreamInfo, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return messaging.StreamInfo{Created: b.created, LastSequence: uint64(len(b.log))}, nil
 }
 
 func (b *Broker) duplicate(key identity, now time.Time) (uint64, bool) {

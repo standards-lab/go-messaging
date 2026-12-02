@@ -598,6 +598,24 @@ func (b *Broker) Get(ctx context.Context, seq uint64) (messaging.Entry, error) {
 	return messaging.Entry{Event: e, Sequence: seq}, nil
 }
 
+// Info returns the stream's creation time, in UTC, and its last stored
+// sequence, 0 when it is empty; it implements [messaging.History.Info]. It
+// asks the server each call, so Created changes once the stream is deleted
+// and created again. A stream that no longer exists fails wrapping
+// [jetstream.ErrStreamNotFound]. Info fails with [ErrNotStarted] before
+// Start.
+func (b *Broker) Info(ctx context.Context) (messaging.StreamInfo, error) {
+	c := b.conn.Load()
+	if c == nil {
+		return messaging.StreamInfo{}, ErrNotStarted
+	}
+	info, err := c.stream.Info(ctx)
+	if err != nil {
+		return messaging.StreamInfo{}, fmt.Errorf("nats: info %s: %w", b.cfg.Stream, err)
+	}
+	return messaging.StreamInfo{Created: info.Created.UTC(), LastSequence: info.State.LastSeq}, nil
+}
+
 func (b *Broker) journal(op, subject string) (*conn, error) {
 	err := messaging.CheckType(subject)
 	if err == nil {

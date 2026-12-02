@@ -7,6 +7,20 @@ changelog covers this sub-module only; the base module keeps its own.
 
 ## [Unreleased]
 
+### Added
+
+- `Broker.Info`, which implements `messaging.History.Info`. It reports the stream's `Created`,
+  in UTC, and its `State.LastSeq` from the server's stream info on each call, so `Created` is the
+  new stream's once the stream is deleted and created again. A deleted stream fails wrapping
+  `jetstream.ErrStreamNotFound`, and `Info` returns `ErrNotStarted` before `Start`. The broker
+  passes the new `Info` conformance case.
+
+### Changed
+
+- `go.mod` replaces the `go-messaging` requirement with the repository's working tree until the
+  next go-messaging release, so the module builds against `messaging.History.Info` and the
+  integration suite runs the new conformance case.
+
 ## [v0.9.0] - 2026-11-29
 
 ### Added

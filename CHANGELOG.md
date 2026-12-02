@@ -7,6 +7,16 @@ only; the `postgres` and `nats` sub-modules keep their own.
 
 ## [Unreleased]
 
+### Added
+
+- `History.Info` and its `StreamInfo`, with `Created`, when the stream was created, in UTC, which
+  changes whenever the stream is recreated, and `LastSequence`, the stream's last stored
+  sequence, 0 when it is empty. **Breaking** for any other `History` implementer, which must add
+  `Info`.
+- `memory.Broker.Info`, which reports when `memory.New` made the broker, in UTC, and the log's
+  last sequence, and the `Info` case in `messagingtest.RunHistory`, which every history provider
+  now passes.
+
 ## [v0.9.0] - 2026-11-29
 
 ### Added

@@ -406,6 +406,31 @@ subject's follow does, and it deletes the consumer when it ends. It refuses, as 
 a type outside the broker's `Prefix`. Before `Start`, a stream follow whose types pass those checks
 yields `nats.ErrNotStarted`.
 
+## The stream's info
+
+`History.Info` reports the stream as a `messaging.StreamInfo`: `Created`, when the stream was
+created, in UTC, and `LastSequence`, its last stored sequence, 0 when it is empty. A service that
+keeps a cursor into the stream, such as a relay that resumes after the last sequence it handled,
+checks both before it resumes:
+
+```go
+info, err := broker.Info(ctx)
+if err != nil {
+	return err
+}
+if !info.Created.Equal(saved.Created) || saved.Cursor > info.LastSequence {
+	// the stream was recreated: the saved cursor names other events, or none
+}
+```
+
+`Created` stays the same on every call until the stream is recreated, so a changed `Created` says
+the saved sequences no longer name the events they did. The memory broker's `Created` is when
+`memory.New` made it, and never changes.
+
+On NATS, `Info` asks the server for the stream's info on each call. A stream that has been deleted
+fails with an error wrapping `jetstream.ErrStreamNotFound`, and once the stream is created again,
+`Created` is the new stream's. Before `Start`, `Info` returns `nats.ErrNotStarted`.
+
 ## The work queue
 
 A `messaging.Queue` holds durable jobs apart from the broker's stream: each event enqueued waits

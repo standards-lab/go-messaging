@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go/jetstream"
+
 	"github.com/standards-lab/go-core/event"
 
 	"github.com/standards-lab/go-messaging"
@@ -270,6 +272,38 @@ func TestGetUndecodable(t *testing.T) {
 	_, err = b.Get(ctx, ack.Sequence)
 	if err == nil || errors.Is(err, messaging.ErrNotFound) {
 		t.Errorf("Get of an undecodable message = %v, want its decode error", err)
+	}
+}
+
+func TestInfoFollowsTheStreamsRecreation(t *testing.T) {
+	b, url, stream, prefix := ownerBroker(t)
+	js := jetStream(t, url)
+	ctx, cancel := context.WithTimeout(t.Context(), failsafe)
+	defer cancel()
+	if _, err := b.Append(ctx, prefix+".journal", 0, event.Event{ID: "1", Source: "/test", Type: prefix + ".t"}); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	before, err := b.Info(ctx)
+	if err != nil {
+		t.Fatalf("Info: %v", err)
+	}
+	if err := js.DeleteStream(ctx, stream); err != nil {
+		t.Fatalf("delete stream %s: %v", stream, err)
+	}
+	_, err = b.Info(ctx)
+	if !errors.Is(err, jetstream.ErrStreamNotFound) || !strings.Contains(err.Error(), stream) {
+		t.Fatalf("Info of the deleted stream = %v, want ErrStreamNotFound naming %s", err, stream)
+	}
+	createStream(t, js, stream, prefix+".>")
+	after, err := b.Info(ctx)
+	if err != nil {
+		t.Fatalf("Info of the recreated stream: %v", err)
+	}
+	if !after.Created.After(before.Created) || after.Created.Location() != time.UTC {
+		t.Errorf("Info of the recreated stream reports Created %v, want a UTC time after %v", after.Created, before.Created)
+	}
+	if after.LastSequence != 0 {
+		t.Errorf("Info of the recreated stream reports LastSequence %d, want 0", after.LastSequence)
 	}
 }
 

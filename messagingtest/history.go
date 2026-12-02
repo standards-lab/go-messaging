@@ -51,6 +51,7 @@ func RunHistory[B interface {
 		{"FollowStreamRejectsInvalidType", testFollowStreamRejectsInvalidType},
 		{"GetEvent", testGetEvent},
 		{"GetMissing", testGetMissing},
+		{"Info", testInfo},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) { c.fn(t, newHistory(t)) })
@@ -419,5 +420,45 @@ func testGetMissing(t *testing.T, h history) {
 	next := appended(t, h, "journal.a", last, ev("2", "t"))
 	if got, err := h.Get(context.Background(), next); err != nil || got.Event.ID != "2" {
 		t.Errorf("Get %d after its append = %s, %v; want event 2", next, got.Event.ID, err)
+	}
+}
+
+func info(t *testing.T, h history) messaging.StreamInfo {
+	t.Helper()
+	got, err := h.Info(context.Background())
+	if err != nil {
+		t.Fatalf("Info: %v", err)
+	}
+	return got
+}
+
+func testInfo(t *testing.T, h history) {
+	empty := info(t, h)
+	if empty.Created.IsZero() {
+		t.Fatal("Info reports a zero Created, want when the stream was created")
+	}
+	if loc := empty.Created.Location(); loc != time.UTC {
+		t.Errorf("Info reports Created in %v, want UTC", loc)
+	}
+	if empty.LastSequence != 0 {
+		t.Errorf("Info of an empty stream reports LastSequence %d, want 0", empty.LastSequence)
+	}
+
+	first := appended(t, h, "journal.a", 0, ev("1", "t"))
+	if got := info(t, h); got.LastSequence != first {
+		t.Errorf("Info after an append reports LastSequence %d, want the append's %d", got.LastSequence, first)
+	}
+	publish(t, h, ev("published", "journal.pub"))
+	pub := sequenceOf(t, scan(t, h, messaging.ScanOptions{}), "published")
+	if got := info(t, h); got.LastSequence != pub {
+		t.Errorf("Info after a publish reports LastSequence %d, want the published event's %d", got.LastSequence, pub)
+	}
+	second := appended(t, h, "journal.a", first, ev("2", "t"))
+	got := info(t, h)
+	if got.LastSequence != second {
+		t.Errorf("Info after a second append reports LastSequence %d, want the append's %d", got.LastSequence, second)
+	}
+	if !got.Created.Equal(empty.Created) {
+		t.Errorf("Info reports Created %v after events, want %v: the stream was not recreated", got.Created, empty.Created)
 	}
 }
