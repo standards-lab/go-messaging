@@ -7,6 +7,8 @@ changelog covers this sub-module only; the base module keeps its own.
 
 ## [Unreleased]
 
+## [v0.10.1] - 2026-12-02
+
 ### Fixed
 
 - `Broker.Follow` and `Broker.FollowStream` notice a deleted or recreated stream while they wait,
@@ -244,7 +246,8 @@ changelog covers this sub-module only; the base module keeps its own.
   (`nats:2.15.1-alpine`, JetStream on tmpfs), through `mise run integration:nats`.
 - The module requires `go-messaging` v0.1.0, go-core v0.10.0, and nats.go v1.54.0.
 
-[Unreleased]: https://github.com/standards-lab/go-messaging/compare/nats/v0.10.0...HEAD
+[Unreleased]: https://github.com/standards-lab/go-messaging/compare/nats/v0.10.1...HEAD
+[v0.10.1]: https://github.com/standards-lab/go-messaging/compare/nats/v0.10.0...nats/v0.10.1
 [v0.10.0]: https://github.com/standards-lab/go-messaging/compare/nats/v0.9.0...nats/v0.10.0
 [v0.9.0]: https://github.com/standards-lab/go-messaging/compare/nats/v0.8.0...nats/v0.9.0
 [v0.8.0]: https://github.com/standards-lab/go-messaging/compare/nats/v0.7.0...nats/v0.8.0
