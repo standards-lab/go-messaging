@@ -7,6 +7,8 @@ changelog covers this sub-module only; the base module keeps its own.
 
 ## [Unreleased]
 
+## [v0.10.0] - 2026-12-02
+
 ### Added
 
 - `Broker.Info`, which implements `messaging.History.Info`. It asks the server for the stream's
@@ -31,9 +33,8 @@ changelog covers this sub-module only; the base module keeps its own.
   yielded when the server loses it, its heartbeats stop, or a delivery is missing. While the
   server cannot be reached, it retries at once and then after a wait that doubles from one second
   to ten, until its context ends. A connection closed for good ends the follow with its error.
-- `go.mod` replaces the `go-messaging` requirement with the repository's working tree until the
-  next go-messaging release, so the module builds against `messaging.History.Info` and the
-  integration suite runs the new conformance case.
+- The `go-messaging` requirement is v0.10.0, for `messaging.History.Info`,
+  `messaging.ErrStreamReplaced`, and the new conformance cases.
 
 ## [v0.9.0] - 2026-11-29
 
@@ -227,7 +228,8 @@ changelog covers this sub-module only; the base module keeps its own.
   (`nats:2.15.1-alpine`, JetStream on tmpfs), through `mise run integration:nats`.
 - The module requires `go-messaging` v0.1.0, go-core v0.10.0, and nats.go v1.54.0.
 
-[Unreleased]: https://github.com/standards-lab/go-messaging/compare/nats/v0.9.0...HEAD
+[Unreleased]: https://github.com/standards-lab/go-messaging/compare/nats/v0.10.0...HEAD
+[v0.10.0]: https://github.com/standards-lab/go-messaging/compare/nats/v0.9.0...nats/v0.10.0
 [v0.9.0]: https://github.com/standards-lab/go-messaging/compare/nats/v0.8.0...nats/v0.9.0
 [v0.8.0]: https://github.com/standards-lab/go-messaging/compare/nats/v0.7.0...nats/v0.8.0
 [v0.7.0]: https://github.com/standards-lab/go-messaging/compare/nats/v0.6.0...nats/v0.7.0
