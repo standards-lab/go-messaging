@@ -66,11 +66,13 @@
 //
 // # Following
 //
-// [Broker.Follow] reads through an ordered consumer that lives on the server
-// while the follow waits, and re-creates the consumer when the server loses
-// it; its doc states what a follow yields across that loss.
-// [Broker.FollowStream] reads the same way, through one ordered consumer
-// filtered on its types.
+// [Broker.Follow] reads through an ephemeral consumer that lives on the
+// server while the follow waits, and re-creates the consumer when the server
+// loses it. Each time it creates the consumer it checks the stream's info,
+// and a stream deleted or recreated ends the follow with
+// [messaging.ErrStreamReplaced]; its doc states what a follow yields across
+// a loss. [Broker.FollowStream] reads the same way, through one ephemeral
+// consumer filtered on its types.
 //
 // # Scanning
 //

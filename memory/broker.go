@@ -44,7 +44,7 @@ type message struct {
 }
 
 // New returns an empty broker, created now: the time [Broker.Info]
-// reports.
+// reports until [Broker.Recreate].
 func New() *Broker {
 	return &Broker{
 		consumers: map[string]*consumer{},
@@ -151,14 +151,18 @@ func (b *Broker) Read(ctx context.Context, subject string, after uint64) iter.Se
 // it holds past the last event yielded, and, with no more, waits for the
 // next Publish or Append to wake it; it holds nothing while it yields or
 // waits. Under [messaging.FollowOptions.HeadersOnly] it decodes each event
-// from its headers alone.
+// from its headers alone. Each time it takes the log, it compares the log's
+// creation time with [messaging.FollowOptions.Created], or with the one it
+// found at its start when that is zero, and once [Broker.Recreate] has
+// changed it, yields an error wrapping [messaging.ErrStreamReplaced],
+// marked by [event.Permanent], and ends.
 func (b *Broker) Follow(ctx context.Context, subject string, after uint64, opts messaging.FollowOptions) iter.Seq2[messaging.Entry, error] {
 	return func(yield func(messaging.Entry, error) bool) {
 		if err := messaging.CheckType(subject); err != nil {
 			yield(messaging.Entry{}, fmt.Errorf("memory: follow %q: subject: %w", subject, err))
 			return
 		}
-		b.follow(ctx, after, opts.HeadersOnly, func(m message) bool { return m.subject == subject }, fmt.Sprintf("follow %q", subject), yield)
+		b.follow(ctx, after, opts.Created, opts.HeadersOnly, func(m message) bool { return m.subject == subject }, fmt.Sprintf("follow %q", subject), yield)
 	}
 }
 
@@ -169,7 +173,8 @@ func (b *Broker) Follow(ctx context.Context, subject string, after uint64, opts 
 // last event yielded and, with no more, waits for the next Publish or
 // Append to wake it, holding nothing while it yields or waits. Under
 // [messaging.StreamFollowOptions.HeadersOnly] it decodes each event from its
-// headers alone.
+// headers alone. It ends on a recreated log as [Broker.Follow] does, against
+// [messaging.StreamFollowOptions.Created].
 func (b *Broker) FollowStream(ctx context.Context, opts messaging.StreamFollowOptions) iter.Seq2[messaging.Entry, error] {
 	return func(yield func(messaging.Entry, error) bool) {
 		for _, t := range opts.Types {
@@ -179,16 +184,23 @@ func (b *Broker) FollowStream(ctx context.Context, opts messaging.StreamFollowOp
 			}
 		}
 		match := func(m message) bool { return len(opts.Types) == 0 || slices.Contains(opts.Types, m.subject) }
-		b.follow(ctx, opts.After, opts.HeadersOnly, match, "follow stream", yield)
+		b.follow(ctx, opts.After, opts.Created, opts.HeadersOnly, match, "follow stream", yield)
 	}
 }
 
-func (b *Broker) follow(ctx context.Context, after uint64, headersOnly bool, match func(message) bool, op string, yield func(messaging.Entry, error) bool) {
+func (b *Broker) follow(ctx context.Context, after uint64, created time.Time, headersOnly bool, match func(message) bool, op string, yield func(messaging.Entry, error) bool) {
 	next := after
 	for {
 		b.mu.Lock()
-		log, wake := b.log, b.wake
+		log, wake, current := b.log, b.wake, b.created
 		b.mu.Unlock()
+		if created.IsZero() {
+			created = current
+		}
+		if !current.Equal(created) {
+			yield(messaging.Entry{}, event.Permanent(fmt.Errorf("memory: %s: the log was created at %s, want %s: %w", op, current.Format(time.RFC3339Nano), created.Format(time.RFC3339Nano), messaging.ErrStreamReplaced)))
+			return
+		}
 		for ; next < uint64(len(log)); next++ {
 			m, seq := log[next], next+1
 			if !match(m) {
@@ -282,13 +294,37 @@ func (b *Broker) Get(_ context.Context, seq uint64) (messaging.Entry, error) {
 	return messaging.Entry{Event: e, Sequence: seq}, nil
 }
 
-// Info returns when [New] made the broker, in UTC, and the log's last
-// sequence, 0 when it is empty, as [messaging.History] describes. A broker
-// is never recreated, so Created never changes.
+// Info returns when [New] made the broker, or [Broker.Recreate] last
+// recreated its log, in UTC, and the log's last sequence, 0 when it is
+// empty, as [messaging.History] describes.
 func (b *Broker) Info(context.Context) (messaging.StreamInfo, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return messaging.StreamInfo{Created: b.created, LastSequence: uint64(len(b.log))}, nil
+}
+
+// Recreate replaces the broker's log with an empty one, created now, as a
+// JetStream stream deleted and created again would be, for a test of what
+// follows a recreated stream or a development reset. [Broker.Info] then
+// reports the new creation time, which is after the old one, and the next
+// event stored has sequence 1. It forgets the deduplication window, and
+// each durable consumer starts again at the new log's beginning, holding no
+// delivery. It wakes every follow, which ends with
+// [messaging.ErrStreamReplaced].
+func (b *Broker) Recreate() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	now := time.Now().UTC()
+	if !now.After(b.created) {
+		now = b.created.Add(time.Nanosecond)
+	}
+	b.created = now
+	b.log = nil
+	clear(b.seen)
+	for _, c := range b.consumers {
+		c.restart()
+	}
+	b.wakeAll()
 }
 
 func (b *Broker) duplicate(key identity, now time.Time) (uint64, bool) {

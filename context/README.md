@@ -28,7 +28,9 @@ written detail when a session is about to build it.
   `messagingtest.RunJournal` ([messagingtest/doc.go](../messagingtest/doc.go)).
 - **History** (built): the scan, the follow, and the get across the stream's subjects
   ([doc.go](../doc.go), [history.go](../history.go)), implemented by the memory and NATS
-  providers and proven by `messagingtest.RunHistory`.
+  providers and proven by `messagingtest.RunHistory`. Both follows end with
+  `ErrStreamReplaced` on a deleted or recreated stream
+  ([docs/usage.md, "Following a recreated stream"](../docs/usage.md#following-a-recreated-stream)).
 - **Work queue** (built): `messaging.Queue`, its `Worker` groups and dead letters, and
   `Runtime.Work` ([doc.go](../doc.go), [queue.go](../queue.go)), implemented by the memory and
   NATS providers and proven by `messagingtest.RunQueue`

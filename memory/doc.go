@@ -13,8 +13,10 @@
 //     stored; [Broker.Scan], which reads the log across subjects;
 //     [Broker.FollowStream], which follows the log across subjects as its
 //     events are stored; [Broker.Get], which returns the event at a
-//     sequence; and [Broker.Info], which reports when [New] made the broker
-//     and the log's last sequence
+//     sequence; [Broker.Info], which reports when [New] made the broker, or
+//     [Broker.Recreate] last replaced its log, and the log's last sequence;
+//     and [Broker.Recreate], which replaces the log with an empty one, as a
+//     recreated stream, for a test or a development reset
 //   - [Queue], a [messaging.Queue] held in memory, with [NewQueue], which
 //     returns an empty one; [Queue.Enqueue], which stores an event as a job;
 //     and [Queue.Subscribe], which returns a source of a worker group's jobs
@@ -34,7 +36,9 @@
 // one window for Publish and Append: a repeated publish is dropped, and a
 // repeated append whose expected sequence matches returns the original
 // event's sequence. Every Publish and Append wakes each waiting follow,
-// which waits on a channel the broker closes, not on a timer. A read, a
+// which waits on a channel the broker closes, not on a timer, and checks the
+// log's creation time each time it wakes, so a [Broker.Recreate] ends it
+// with [messaging.ErrStreamReplaced]. A read, a
 // scan, or a get takes the log as it stands and holds nothing while it
 // yields; the log keeps every event, so a get misses only a sequence it
 // never stored. Nothing persists beyond the process.

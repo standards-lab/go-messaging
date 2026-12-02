@@ -24,11 +24,39 @@ import (
 
 func TestHistoryConformance(t *testing.T) {
 	url := natstest.Open(t)
-	messagingtest.RunHistory(t, func(t *testing.T) namespaced {
+	messagingtest.RunHistory(t, func(t *testing.T) recreatable {
 		stream, prefix := natstest.Scratch(t, url)
 		b := started(t, nats.Config{URL: url, Stream: stream, Prefix: prefix, Owner: new(true)})
-		return namespaced{Broker: b, prefix: prefix}
+		js := jetStream(t, url)
+		return recreatable{namespaced{Broker: b, prefix: prefix}, func() { recreateStream(t, js, stream) }}
 	})
+}
+
+type recreatable struct {
+	namespaced
+	recreate func()
+}
+
+func (r recreatable) Recreate() { r.recreate() }
+
+func recreateStream(t *testing.T, js jetstream.JetStream, stream string) {
+	t.Helper()
+	cfg := streamInfo(t, js, stream).Config
+	deleteStream(t, js, stream)
+	ctx, cancel := context.WithTimeout(t.Context(), failsafe)
+	defer cancel()
+	if _, err := js.CreateStream(ctx, cfg); err != nil {
+		t.Fatalf("recreate stream %s: %v", stream, err)
+	}
+}
+
+func deleteStream(t *testing.T, js jetstream.JetStream, stream string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), failsafe)
+	defer cancel()
+	if err := js.DeleteStream(ctx, stream); err != nil {
+		t.Fatalf("delete stream %s: %v", stream, err)
+	}
 }
 
 func (n namespaced) Scan(ctx context.Context, opts messaging.ScanOptions) iter.Seq2[messaging.Entry, error] {
@@ -516,44 +544,67 @@ func TestFollowStreamReleasesConsumer(t *testing.T) {
 	eventually(t, "the follow's consumer to be released after the break", func() bool { return consumers(t, js, stream) == 0 })
 }
 
-func TestFollowStreamEndsOnCancelWhileItsStreamIsGone(t *testing.T) {
+func TestFollowsEndWhenTheirStreamIsDeleted(t *testing.T) {
 	b, url, stream, prefix := ownerBroker(t)
 	js := jetStream(t, url)
 	publish(t, b, event.Event{ID: "1", Source: "/test", Type: prefix + ".t"})
-	ctx, cancel := context.WithCancel(t.Context())
+	ctx, cancel := context.WithTimeout(t.Context(), failsafe)
 	defer cancel()
-	got := followStream(ctx, b, messaging.StreamFollowOptions{})
-	nextFollowed(t, got)
-
-	recreate, err := js.Conn().SubscribeSync("$JS.API.CONSUMER.CREATE." + stream + ".>")
-	if err != nil {
-		t.Fatalf("subscribe to consumer creation: %v", err)
+	follows := map[string]<-chan followed{
+		"FollowStream": followStream(ctx, b, messaging.StreamFollowOptions{}),
+		"Follow":       follow(ctx, b, prefix+".t", messaging.FollowOptions{}),
 	}
-	if err := js.Conn().Flush(); err != nil {
-		t.Fatalf("flush: %v", err)
-	}
-	dctx, dcancel := context.WithTimeout(t.Context(), failsafe)
-	defer dcancel()
-	if err := js.DeleteStream(dctx, stream); err != nil {
-		t.Fatalf("delete stream %s: %v", stream, err)
-	}
-	for range 2 {
-		if _, err := recreate.NextMsg(failsafe); err != nil {
-			t.Fatalf("the follow's attempts to re-create its consumer: %v", err)
+	for name, got := range follows {
+		if id := nextFollowed(t, got).Event.ID; id != "1" {
+			t.Fatalf("%s followed %s, want 1", name, id)
 		}
 	}
+	deleteStream(t, js, stream)
+	for name, got := range follows {
+		endsReplaced(t, name, got)
+	}
+	if ctx.Err() != nil {
+		t.Fatal("the follows ended only when their context did, want them to end on the deleted stream")
+	}
+	for name, got := range map[string]<-chan followed{
+		"FollowStream": followStream(ctx, b, messaging.StreamFollowOptions{}),
+		"Follow":       follow(ctx, b, prefix+".t", messaging.FollowOptions{}),
+	} {
+		endsReplaced(t, name+" started on the deleted stream", got)
+	}
+}
 
-	cancel()
+func follow(ctx context.Context, b *nats.Broker, subject string, opts messaging.FollowOptions) <-chan followed {
+	got := make(chan followed)
+	go func() {
+		defer close(got)
+		for entry, err := range b.Follow(ctx, subject, 0, opts) {
+			got <- followed{entry, err}
+		}
+	}()
+	return got
+}
+
+func endsReplaced(t *testing.T, name string, got <-chan followed) {
+	t.Helper()
+	var errs []error
 	deadline := time.After(failsafe)
 	for {
 		select {
 		case f, ok := <-got:
 			if !ok {
+				if len(errs) != 1 || !errors.Is(errs[0], messaging.ErrStreamReplaced) || !event.IsPermanent(errs[0]) {
+					t.Errorf("%s yielded errors %v, want one permanent ErrStreamReplaced", name, errs)
+				}
 				return
 			}
-			t.Errorf("the follow yielded %+v after its stream was deleted, want nothing", f)
+			if f.err == nil {
+				t.Errorf("%s yielded %s after its stream was deleted", name, f.entry.Event.ID)
+				continue
+			}
+			errs = append(errs, f.err)
 		case <-deadline:
-			t.Fatal("the follow did not end after its context ended while re-creating its consumer")
+			t.Fatalf("%s did not end after its stream was deleted", name)
 		}
 	}
 }

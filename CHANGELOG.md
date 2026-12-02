@@ -16,6 +16,23 @@ only; the `postgres` and `nats` sub-modules keep their own.
 - `memory.Broker.Info`, which reports when `memory.New` made the broker, in UTC, and the log's
   last sequence, and the `Info` case in `messagingtest.RunHistory`, which every history provider
   now passes.
+- `ErrStreamReplaced`, which `Journal.Follow` and `History.FollowStream` wrap, marked
+  `event.Permanent`, when their stream is deleted or found with another creation time, at the
+  start or at any later point, and then end.
+- `FollowOptions.Created` and `StreamFollowOptions.Created`, the creation time, as `History.Info`
+  reports it, of the stream the follow is for. A stream found with another, or deleted, ends the
+  follow with `ErrStreamReplaced`; the zero value takes the stream as the follow finds it when it
+  starts, so a recreation after that still ends it. Each is a new field, additive.
+- `memory.Broker.Recreate`, for a test or a development reset, which replaces the broker's log
+  with an empty one created now: `Info` reports the later `Created`, the next event is sequence 1,
+  the deduplication window is forgotten, each durable consumer starts again at the new log's
+  beginning, and every follow ends with `ErrStreamReplaced`. The memory follows check the log's
+  creation time each time they take the log.
+- `messagingtest.RunHistory` cases for each follow: a recreation mid-follow, a `Created` that does
+  not match at the start, a zero `Created` with a later recreation, and a matching `Created`,
+  which follows normally. **Breaking** for a provider's conformance test: the broker
+  `RunHistory` takes must now also have a `Recreate()` that deletes its stream and creates it
+  again, empty.
 
 ## [v0.9.0] - 2026-11-29
 

@@ -41,6 +41,69 @@ func TestLogNumberedFromOne(t *testing.T) {
 	}
 }
 
+func TestRecreateStartsAnEmptyLog(t *testing.T) {
+	b := memory.New()
+	ctx := context.Background()
+	got := make(chan string, 8)
+	src, err := b.Subscribe(messaging.Subscription{Name: "durable"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := reactor.New(src, func(_ context.Context, e event.Event) error {
+		got <- e.ID
+		return nil
+	}, reactor.Options{})
+	if err := r.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		sctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		if err := r.Shutdown(sctx); err != nil {
+			t.Errorf("Shutdown: %v", err)
+		}
+	})
+	received := func(want string) {
+		t.Helper()
+		select {
+		case id := <-got:
+			if id != want {
+				t.Fatalf("the subscription received %s, want %s", id, want)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("timed out waiting for the subscription to receive %s", want)
+		}
+	}
+	if _, err := b.Append(ctx, "s", 0, event.Event{ID: "1", Source: "/t", Type: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Publish(ctx, event.Event{ID: "2", Source: "/t", Type: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	received("1")
+	received("2")
+	before, err := b.Info(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	b.Recreate()
+	after, err := b.Info(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !after.Created.After(before.Created) || after.Created.Location() != time.UTC {
+		t.Errorf("Info after Recreate reports Created %v, want a UTC time after %v", after.Created, before.Created)
+	}
+	if after.LastSequence != 0 {
+		t.Errorf("Info after Recreate reports LastSequence %d, want 0", after.LastSequence)
+	}
+	if seq, err := b.Append(ctx, "s", 0, event.Event{ID: "1", Source: "/t", Type: "t"}); err != nil || seq != 1 {
+		t.Errorf("Append of a seen event after Recreate = %d, %v; want 1: the new log is empty and its window forgets", seq, err)
+	}
+	received("1")
+}
+
 func TestLateOutcomeIgnored(t *testing.T) {
 	b := memory.New()
 	sub := messaging.Subscription{Name: "late", AckWait: 50 * time.Millisecond}

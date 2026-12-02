@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"iter"
+	"time"
 
 	"github.com/standards-lab/go-core/event"
 )
@@ -19,12 +20,18 @@ type Entry struct {
 }
 
 // FollowOptions shapes what [Journal.Follow] yields. Its zero value yields
-// each event whole, as [Journal.Read] does.
+// each event whole, as [Journal.Read] does, from the stream as the follow
+// finds it.
 type FollowOptions struct {
 	// HeadersOnly yields each event with every attribute and extension and
 	// a nil Data, so a follower that decides on an event's type, subject,
 	// or extensions does not carry its payload.
 	HeadersOnly bool
+	// Created is the creation time, as [History.Info] reports it, of the
+	// stream the follow is for. A stream found with another, or deleted,
+	// ends the follow with [ErrStreamReplaced]. The zero value takes the
+	// stream as the follow finds it when it starts.
+	Created time.Time
 }
 
 // Journal appends events to subjects the caller names, each append guarded
@@ -75,5 +82,9 @@ type Journal interface {
 	// Stopping the iteration early releases whatever the follow holds. A
 	// message that does not decode yields its error and ends the follow, and
 	// a subject that breaks [CheckType] yields that error as its only one.
+	// When the stream is deleted, or is found with a creation time other
+	// than [FollowOptions.Created], whether at the start or at any later
+	// point, the follow yields an error wrapping [ErrStreamReplaced], marked
+	// by [event.Permanent], and ends.
 	Follow(ctx context.Context, subject string, after uint64, opts FollowOptions) iter.Seq2[Entry, error]
 }
