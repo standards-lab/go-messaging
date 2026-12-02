@@ -35,9 +35,11 @@ const (
 // Subscribe validates sub, and that each of its types is under Prefix, as
 // every type the stream captures is, and returns a source that binds its
 // durable consumer at its first Receive, and binds it again, with the same
-// configuration, when the consumer is deleted while its stream exists, as
-// on a recreated stream. The source passes report each error it survives,
-// and each rebind; a nil report discards them.
+// configuration, when the consumer is lost because its stream was recreated,
+// found with a creation time other than the one it bound on. A consumer
+// deleted on an unchanged stream ends Receive with its error. The source
+// passes report each error it survives, and each rebind; a nil report
+// discards them.
 func (b *Broker) Subscribe(sub messaging.Subscription, report messaging.Report) (reactor.Source[event.Event], error) {
 	if err := sub.Validate(); err != nil {
 		return nil, err
@@ -102,6 +104,13 @@ func (p *puller) receive(ctx context.Context, c *conn, deliver func(context.Cont
 		}
 		return fmt.Errorf("nats: bind consumer %s: %w", p.name, err)
 	}
+	created, err := streamCreated(ctx, c, p.stream)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+		return fmt.Errorf("nats: bind consumer %s: %w", p.name, err)
+	}
 	p.ready.Store(true)
 	defer p.ready.Store(false)
 	failures := 0
@@ -122,7 +131,7 @@ func (p *puller) receive(ctx context.Context, c *conn, deliver func(context.Cont
 			return fmt.Errorf("nats: receive %s: %w", p.name, err)
 		case errors.Is(err, jetstream.ErrConsumerDeleted):
 			failures = 0
-			if cons, err = p.rebind(ctx, c, err); cons == nil {
+			if cons, err = p.rebind(ctx, c, &created, err); cons == nil {
 				return err
 			}
 		case empty(err) && c.nc.IsClosed():
@@ -137,7 +146,7 @@ func (p *puller) receive(ctx context.Context, c *conn, deliver func(context.Cont
 			if c.nc.IsConnected() && (errors.Is(err, natsgo.ErrNoResponders) || failures >= failuresBeforeCheck) {
 				if cause := gone(ctx, cons); cause != nil {
 					failures = 0
-					if cons, err = p.rebind(ctx, c, cause); cons == nil {
+					if cons, err = p.rebind(ctx, c, &created, cause); cons == nil {
 						return err
 					}
 					continue
@@ -149,24 +158,43 @@ func (p *puller) receive(ctx context.Context, c *conn, deliver func(context.Cont
 	return nil
 }
 
-func (p *puller) rebind(ctx context.Context, c *conn, cause error) (jetstream.Consumer, error) {
+func (p *puller) rebind(ctx context.Context, c *conn, created *time.Time, cause error) (jetstream.Consumer, error) {
 	p.ready.Store(false)
 	deadline := time.Now().Add(rebindWait)
 	for {
-		cons, err := c.js.CreateConsumer(ctx, p.stream, p.cfg)
+		now, err := streamCreated(ctx, c, p.stream)
 		switch {
-		case err == nil:
-			p.reportf(ctx, "consumer lost, bound again on stream %s: %w", p.stream, cause)
-			return cons, nil
 		case ctx.Err() != nil:
 			return nil, nil
-		case !errors.Is(err, jetstream.ErrStreamNotFound) || !time.Now().Before(deadline):
+		case errors.Is(err, jetstream.ErrStreamNotFound) && time.Now().Before(deadline):
+			if !pause(ctx, retryWait) {
+				return nil, nil
+			}
+			continue
+		case err != nil:
+			return nil, fmt.Errorf("nats: receive %s: %w: rebind: %w", p.name, cause, err)
+		case now.Equal(*created):
+			return nil, fmt.Errorf("nats: receive %s: %w", p.name, cause)
+		}
+		cons, err := c.js.CreateConsumer(ctx, p.stream, p.cfg)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, nil
+			}
 			return nil, fmt.Errorf("nats: receive %s: %w: rebind: %w", p.name, cause, err)
 		}
-		if !pause(ctx, retryWait) {
-			return nil, nil
-		}
+		*created = now
+		p.reportf(ctx, "consumer lost, bound again on stream %s, recreated at %s: %w", p.stream, now.Format(time.RFC3339Nano), cause)
+		return cons, nil
 	}
+}
+
+func streamCreated(ctx context.Context, c *conn, stream string) (time.Time, error) {
+	s, err := c.js.Stream(ctx, stream)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return s.CachedInfo().Created.UTC(), nil
 }
 
 func empty(err error) bool {

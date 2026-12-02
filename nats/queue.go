@@ -173,10 +173,10 @@ func (q *Queue) Enqueue(ctx context.Context, e event.Event) error {
 // between extensions, so the bound does not limit how long a job runs.
 // Subscribe reports each of these problems, and on none returns a source
 // that binds the group's durable consumer at its first Receive, as
-// [messaging.Queue] describes, and binds it again when it is deleted while
-// its stream exists, as [Broker.Subscribe]'s source does. The source passes
-// report each error it survives, and each rebind; a nil report discards
-// them.
+// [messaging.Queue] describes, and binds it again when its stream was
+// recreated, and ends Receive when it is deleted on an unchanged stream, as
+// [Broker.Subscribe]'s source does. The source passes report each error it
+// survives, and each rebind; a nil report discards them.
 func (q *Queue) Subscribe(w messaging.Worker, report messaging.Report) (reactor.Source[event.Event], error) {
 	if err := w.Validate(); err != nil {
 		return nil, err

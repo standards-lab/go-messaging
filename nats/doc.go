@@ -94,11 +94,12 @@
 // seconds and is not ready until a pull succeeds again. Receive fails with
 // [ErrNotStarted] before the broker's Start, and when the binding fails, as
 // when the Name's consumer has another configuration; it ends with an error
-// when the connection closes, or when its stream is deleted and not created
-// again within two seconds. When its consumer is deleted, alone or with a
-// stream that is created again, the source creates the consumer again with
-// the same configuration, which starts per its deliver policy on the stream
-// as it now is, reports the rebind, and goes on receiving. A message it
+// when the connection closes, when its consumer is deleted on a stream whose
+// creation time is unchanged, or when its stream is deleted and not created
+// again within two seconds. When its consumer goes with a stream that is
+// created again, with a new creation time, the source creates the consumer
+// again with the same configuration, which starts per its deliver policy on
+// the new stream, reports the rebind, and goes on receiving. A message it
 // cannot decode, or whose metadata does not parse, is terminated and
 // reported. A handler error never ends Receive.
 //

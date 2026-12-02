@@ -281,7 +281,7 @@ func TestSourceReportsUndecodable(t *testing.T) {
 	}
 }
 
-func TestSourceRebindsDeletedConsumer(t *testing.T) {
+func TestSourceDeletedConsumerEndsReceive(t *testing.T) {
 	b, url, stream, prefix := ownerBroker(t)
 	var r reports
 	src, err := b.Subscribe(messaging.Subscription{Name: "doomed"}, r.report)
@@ -289,17 +289,10 @@ func TestSourceRebindsDeletedConsumer(t *testing.T) {
 		t.Fatal(err)
 	}
 	handling, release := make(chan struct{}), make(chan struct{})
-	got := make(chan string, 16)
-	done := receive(t, src, func(_ context.Context, e event.Event) error {
-		if e.ID == "d" {
-			select {
-			case <-handling:
-			default:
-				close(handling)
-				<-release
-			}
-		}
-		got <- e.ID
+	var once sync.Once
+	done := receive(t, src, func(context.Context, event.Event) error {
+		once.Do(func() { close(handling) })
+		<-release
 		return nil
 	})
 	eventually(t, "the source to be ready", src.Ready)
@@ -315,13 +308,22 @@ func TestSourceRebindsDeletedConsumer(t *testing.T) {
 		t.Fatal(err)
 	}
 	close(release)
-	eventually(t, "the source to report its rebind", func() bool { return reported(r.seen(), "bound again") })
-	publish(t, b, event.Event{ID: "after", Source: "/test", Type: prefix + ".t"})
-	awaitID(t, got, done, "after")
-	if !reported(r.seen(), "acknowledge") {
+	err = ended(t, done, "its consumer was deleted")
+	if !errors.Is(err, jetstream.ErrConsumerDeleted) && !errors.Is(err, jetstream.ErrConsumerNotFound) {
+		t.Errorf("Receive = %v, want its consumer's deletion", err)
+	}
+	t.Logf("Receive: %v", err)
+	if src.Ready() {
+		t.Error("the source reports ready after Receive ended")
+	}
+	acked := false
+	for _, e := range r.seen() {
+		t.Logf("reported: %v", e)
+		acked = acked || strings.Contains(e.Error(), "acknowledge")
+	}
+	if !acked {
 		t.Error("the acknowledgement to a deleted consumer was not reported")
 	}
-	consumerInfo(t, jetStream(t, url), stream, "doomed")
 }
 
 func TestSourceRebindsOnRecreatedStream(t *testing.T) {

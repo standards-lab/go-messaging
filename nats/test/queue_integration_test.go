@@ -316,6 +316,25 @@ func TestQueueWorkerRebindsOnRecreatedStream(t *testing.T) {
 	awaitID(t, got, done, "new")
 }
 
+func TestQueueWorkerDeletedConsumerEndsReceive(t *testing.T) {
+	q, url, cfg := ownerQueue(t)
+	src, err := q.Subscribe(messaging.Worker{Name: "doomed", MaxDeliver: 3, DeadLetter: cfg.DeadLetter}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := receive(t, src, func(context.Context, event.Event) error { return nil })
+	eventually(t, "the worker to be receiving", src.Ready)
+	ctx, cancel := context.WithTimeout(t.Context(), failsafe)
+	defer cancel()
+	if err := jetStream(t, url).DeleteConsumer(ctx, cfg.Stream, "doomed"); err != nil {
+		t.Fatal(err)
+	}
+	err = ended(t, done, "its consumer was deleted")
+	if !errors.Is(err, jetstream.ErrConsumerDeleted) && !errors.Is(err, jetstream.ErrConsumerNotFound) {
+		t.Errorf("Receive = %v, want its consumer's deletion", err)
+	}
+}
+
 func held(t *testing.T, js jetstream.JetStream, stream, subject string) uint64 {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), failsafe)

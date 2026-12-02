@@ -122,12 +122,16 @@ store ──take──▶ claimed ──settle(nil)──▶ gone
   every member, its filter subjects the subscription's types, since each type is its subject. So
   the members of a Name bind one consumer, and a different subscription under the Name fails to
   bind. A MaxDeliver of 0 becomes JetStream's unlimited, -1, and the filter subjects are a clone,
-  so the consumer's configuration shares no array with the subscription. A member whose consumer
-  is deleted binds it again with the same configuration, so a stream deleted and created again
-  under a running service costs a rebind, which the member reports, not the service: the new
-  consumer starts per its deliver policy on the new stream. A deleted stream fails the rebind;
-  the member tries again every 100ms for two seconds, since a recreation deletes the stream before
-  it creates it, and then ends with the deletion and the failed bind as its error.
+  so the consumer's configuration shares no array with the subscription. A member records its
+  stream's creation time when it binds. When it loses its consumer, it reads the stream's info: a
+  new creation time means the stream was deleted and created again, and the member binds the
+  consumer again with the same configuration and records the new time, so a recreation under a
+  running service costs a rebind, which the member reports, not the service. The new consumer
+  starts per its deliver policy on the new stream. The same creation time means only the consumer
+  was deleted, and the member ends with that error rather than replay the stream from its deliver
+  policy. A missing stream is read again every 100ms for two seconds, since a recreation deletes
+  the stream before it creates it, and then the member ends with the deletion and the failed read
+  as its error.
 - **Pulls.** Each pull is bounded, so a pull the server holds for a member that has stopped
   expires soon, and its deadline sets the pull's expiry on the server. An empty pull is a healthy
   one while the connection is up. Most failures are transient, such as a reconnect or a leader
@@ -136,7 +140,7 @@ store ──take──▶ claimed ──settle(nil)──▶ gone
   A deleted consumer is not transient. A pull the server holds when it deletes the consumer ends
   with consumer deleted, and later pulls fail with no responders, so after one of those, or a few
   other failures, the member asks the server whether its consumer still exists, which it can do
-  only while connected. Either way the member binds the consumer again, as Binding describes.
+  only while connected. Either way the member checks its stream, as Binding describes.
 - **Deliveries.** The attempt comes from the server's delivered count, so a message whose metadata
   does not parse has none to give and is terminated unhandled. A handler that misses its deadline,
   receipt plus the subscription's AckWait, has its outcome dropped, and the server redelivers the

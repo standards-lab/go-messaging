@@ -468,12 +468,14 @@ server answers. A follow that has caught up and waits pulls with a one-second he
 notices within seconds that its stream was deleted or recreated, as one that is yielding events
 does.
 
-A consumer's or a worker's durable consumer goes with its stream too, and its source binds it
-again, with the same configuration, on the stream as it now is: the service keeps running across
-a recreation. The new consumer starts on the new stream where its configuration says: a
-subscription's per its `Start`, a worker's at the first job stored. The source reports the rebind
-to the runtime's hook as a `source` failure. A stream deleted and not created again within two
-seconds ends the source with its error, as before.
+A consumer's or a worker's durable consumer goes with its stream too. When the stream is created
+again, with a new creation time, its source binds the consumer again, with the same
+configuration, on the new stream: the service keeps running across a recreation. The new
+consumer starts on the new stream where its configuration says: a subscription's per its
+`Start`, a worker's at the first job stored. The source reports the rebind to the runtime's hook
+as a `source` failure. A consumer deleted while its stream is unchanged, with the same creation
+time, ends the source with its error, as does a stream deleted and not created again within two
+seconds, as before.
 
 `memory.Broker.Recreate` replaces the memory broker's log with an empty one, for a test of what
 follows a recreated stream or a development reset, and every memory follow ends with the same
