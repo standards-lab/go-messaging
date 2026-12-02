@@ -26,9 +26,11 @@ written detail when a session is about to build it.
   ([doc.go](../doc.go), [journal.go](../journal.go)), implemented by the memory and NATS
   providers ([memory/doc.go](../memory/doc.go), [nats/doc.go](../nats/doc.go)) and proven by
   `messagingtest.RunJournal` ([messagingtest/doc.go](../messagingtest/doc.go)).
-- **History** (built): the scan, the follow, and the get across the stream's subjects
-  ([doc.go](../doc.go), [history.go](../history.go)), implemented by the memory and NATS
-  providers and proven by `messagingtest.RunHistory`.
+- **History** (built): the scan, the follow, the get, and the stream's info across the stream's
+  subjects, with follows that end on a recreated stream ([doc.go](../doc.go),
+  [history.go](../history.go),
+  [docs/usage.md, "Following a recreated stream"](../docs/usage.md#following-a-recreated-stream)),
+  implemented by the memory and NATS providers and proven by `messagingtest.RunHistory`.
 - **Work queue** (built): `messaging.Queue`, its `Worker` groups and dead letters, and
   `Runtime.Work` ([doc.go](../doc.go), [queue.go](../queue.go)), implemented by the memory and
   NATS providers and proven by `messagingtest.RunQueue`

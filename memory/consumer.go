@@ -43,6 +43,13 @@ func (c *consumer) wakeAll() {
 	c.wake = make(chan struct{})
 }
 
+func (c *consumer) restart() {
+	c.cursor = 0
+	clear(c.pending)
+	clear(c.counts)
+	c.retries = nil
+}
+
 func (c *consumer) take(log []message, now time.Time) (seq int, d delivery, ok bool, wake <-chan struct{}, wait time.Duration) {
 	c.expire(now)
 	pick := -1

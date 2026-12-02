@@ -4,11 +4,18 @@ import (
 	"context"
 	"errors"
 	"iter"
+	"time"
 )
 
 // ErrNotFound is the error [History.Get] wraps when the stream holds no
 // event at the sequence.
 var ErrNotFound = errors.New("messaging: no event at the sequence")
+
+// ErrStreamReplaced is the error [History.FollowStream] and [Journal.Follow]
+// wrap, marked by [event.Permanent], when the stream they follow is deleted,
+// or is found with a creation time other than the follow's Created: its
+// sequences no longer name the events the follow was given them for.
+var ErrStreamReplaced = errors.New("messaging: the stream was deleted or recreated")
 
 // ScanOptions shapes what [History.Scan] yields. Its zero value yields every
 // event the stream holds, each whole.
@@ -29,7 +36,8 @@ type ScanOptions struct {
 }
 
 // StreamFollowOptions shapes what [History.FollowStream] yields. Its zero
-// value follows every subject from the stream's beginning, each event whole.
+// value follows every subject from the stream's beginning, each event whole,
+// on the stream as the follow finds it.
 type StreamFollowOptions struct {
 	// Types limits the follow to the events on these subjects: a published
 	// event's type, or the subject an event was appended on. Empty follows
@@ -42,11 +50,27 @@ type StreamFollowOptions struct {
 	// a nil Data, so a follower that decides on an event's type, subject,
 	// or extensions does not carry its payload.
 	HeadersOnly bool
+	// Created is the creation time, as [History.Info] reports it, of the
+	// stream the follow is for. A stream found with another, or deleted,
+	// ends the follow with [ErrStreamReplaced]. The zero value takes the
+	// stream as the follow finds it when it starts.
+	Created time.Time
+}
+
+// StreamInfo describes the broker's stream as [History.Info] reports it.
+type StreamInfo struct {
+	// Created is when the stream was created, in UTC. It changes whenever
+	// the stream is recreated.
+	Created time.Time
+	// LastSequence is the stream's last stored sequence, 0 when the stream
+	// is empty.
+	LastSequence uint64
 }
 
 // History reads the broker's stream across subjects, as a [Journal] reads
 // one subject, follows it across subjects as its events are stored, and
-// fetches one event by its stream sequence.
+// fetches one event by its stream sequence, and reports the stream's
+// creation time and last sequence.
 // It sits beside [Broker] and [Journal], on the same stream: a provider
 // implements it there, and it reads published and appended events alike.
 type History interface {
@@ -78,10 +102,18 @@ type History interface {
 	// Stopping the iteration early releases whatever the follow holds. A
 	// type that breaks [CheckType] is the follow's only error, marked by
 	// [event.Permanent]. A message that does not decode yields its error and
-	// ends the follow.
+	// ends the follow. When the stream is deleted, or is found with a
+	// creation time other than [StreamFollowOptions.Created], whether at the
+	// start or at any later point, the follow yields an error wrapping
+	// [ErrStreamReplaced], marked by [event.Permanent], and ends.
 	FollowStream(ctx context.Context, opts StreamFollowOptions) iter.Seq2[Entry, error]
 	// Get returns the whole event at the stream sequence seq. A sequence
 	// the stream never stored, or no longer holds, fails with an error
 	// wrapping [ErrNotFound] that names seq.
 	Get(ctx context.Context, seq uint64) (Entry, error)
+	// Info returns the stream's [StreamInfo]: when it was created, in UTC,
+	// and its last stored sequence, 0 when it is empty. Created is the same
+	// on every call until the stream is recreated, so a caller that holds
+	// sequences can tell they no longer name the same events.
+	Info(ctx context.Context) (StreamInfo, error)
 }

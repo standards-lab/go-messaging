@@ -8,8 +8,8 @@
 //   - [RunJournal], which runs the journal's cases against brokers that are
 //     also a [messaging.Journal], each case as a subtest
 //   - [RunHistory], which runs the history's cases against brokers that are
-//     also a [messaging.Journal] and a [messaging.History], each case as a
-//     subtest
+//     also a [messaging.Journal] and a [messaging.History], with a Recreate
+//     that deletes the stream and creates it again, each case as a subtest
 //   - [RunQueue], which runs the work queue's cases against queues from a
 //     provider's constructor, each case as a subtest, and [QueueHarness],
 //     the queue under test with the time it runs on, the dead-letter
@@ -68,7 +68,15 @@
 // nothing that blocks an append; and a type that breaks [messaging.CheckType]
 // is its one error, marked permanent. The get's cases prove that a sequence
 // returns its event whole, and that one the stream never stored fails with
-// [messaging.ErrNotFound], naming the sequence.
+// [messaging.ErrNotFound], naming the sequence. The info case proves that
+// the stream's creation time is set, in UTC, and the same across calls, and
+// that its last sequence is 0 on an empty stream and then the last event
+// appended or published. The replaced-stream cases prove, for each follow, a
+// subject's and the stream's, that a stream recreated mid-follow ends the
+// follow with [messaging.ErrStreamReplaced], marked permanent, before any event
+// of the new stream; that a Created other than the stream's ends it at the
+// start with the same error; that a zero Created ends it on a later
+// recreation; and that a matching Created follows normally.
 //
 // The queue's cases run each worker's source directly, as its Receive,
 // because a reactor detaches its handlers from the source's cancellation and

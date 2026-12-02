@@ -49,6 +49,9 @@ func TestBrokerBeforeStart(t *testing.T) {
 	if err := b.Publish(t.Context(), event.Event{ID: "1", Source: "/test", Type: "test.t"}); !errors.Is(err, nats.ErrNotStarted) {
 		t.Errorf("Publish = %v, want ErrNotStarted", err)
 	}
+	if _, err := b.Info(t.Context()); !errors.Is(err, nats.ErrNotStarted) {
+		t.Errorf("Info = %v, want ErrNotStarted", err)
+	}
 	if err := b.Shutdown(t.Context()); err != nil {
 		t.Errorf("Shutdown of an unstarted broker = %v", err)
 	}

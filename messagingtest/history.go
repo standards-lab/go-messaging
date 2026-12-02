@@ -17,16 +17,21 @@ import (
 type history interface {
 	journal
 	messaging.History
+	Recreate()
 }
 
 // RunHistory runs the history's conformance cases, each as a subtest on a
 // broker from newHistory: a [messaging.Broker] and [messaging.Journal] the
 // cases publish and append through, which is also the [messaging.History]
-// on its stream that they read, ready to use.
+// on its stream that they read, ready to use. Its Recreate deletes the
+// stream and creates it again, empty, so that [messaging.History.Info]
+// reports a later creation time, and returns once the broker can append to
+// the new stream; the cases that follow a replaced stream call it.
 func RunHistory[B interface {
 	messaging.Broker
 	messaging.Journal
 	messaging.History
+	Recreate()
 }](t *testing.T, newHistory func(t *testing.T) B) {
 	cases := []struct {
 		name string
@@ -49,8 +54,17 @@ func RunHistory[B interface {
 		{"FollowStreamEndsOnCancelWhileDelivering", testFollowStreamEndsOnCancelWhileDelivering},
 		{"FollowStreamReleasesOnBreak", testFollowStreamReleasesOnBreak},
 		{"FollowStreamRejectsInvalidType", testFollowStreamRejectsInvalidType},
+		{"FollowStreamEndsOnRecreate", testFollowStreamEndsOnRecreate},
+		{"FollowStreamEndsOnCreatedMismatch", testFollowStreamEndsOnCreatedMismatch},
+		{"FollowStreamZeroCreatedEndsOnRecreate", testFollowStreamZeroCreatedEndsOnRecreate},
+		{"FollowStreamMatchingCreated", testFollowStreamMatchingCreated},
+		{"FollowEndsOnRecreate", testFollowEndsOnRecreate},
+		{"FollowEndsOnCreatedMismatch", testFollowEndsOnCreatedMismatch},
+		{"FollowZeroCreatedEndsOnRecreate", testFollowZeroCreatedEndsOnRecreate},
+		{"FollowMatchingCreated", testFollowMatchingCreated},
 		{"GetEvent", testGetEvent},
 		{"GetMissing", testGetMissing},
+		{"Info", testInfo},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) { c.fn(t, newHistory(t)) })
@@ -385,6 +399,100 @@ func testFollowStreamRejectsInvalidType(t *testing.T, h history) {
 	}
 }
 
+func (f *follower) replaced(t *testing.T) {
+	t.Helper()
+	select {
+	case r, ok := <-f.got:
+		switch {
+		case !ok:
+			t.Fatal("the follow ended without an error, want ErrStreamReplaced")
+		case r.err == nil:
+			t.Fatalf("the follow yielded %s, want ErrStreamReplaced", r.entry.Event.ID)
+		case !errors.Is(r.err, messaging.ErrStreamReplaced) || !event.IsPermanent(r.err):
+			t.Fatalf("the follow yielded %v, want a permanent ErrStreamReplaced", r.err)
+		}
+	case <-time.After(failsafe):
+		t.Fatal("timed out waiting for the follow to end with ErrStreamReplaced")
+	}
+	select {
+	case r, ok := <-f.got:
+		if ok {
+			t.Errorf("the follow yielded %+v after ErrStreamReplaced, want it to end", r)
+		}
+	case <-time.After(failsafe):
+		t.Fatal("the follow did not end after ErrStreamReplaced")
+	}
+}
+
+func testFollowStreamEndsOnRecreate(t *testing.T, h history) {
+	appended(t, h, "journal.a", 0, ev("1", "t"))
+	f := followStream(t, h, messaging.StreamFollowOptions{Created: info(t, h).Created})
+	f.expect(t, "1")
+	h.Recreate()
+	appended(t, h, "journal.a", 0, ev("after", "t"))
+	f.replaced(t)
+}
+
+func testFollowStreamEndsOnCreatedMismatch(t *testing.T, h history) {
+	appended(t, h, "journal.a", 0, ev("1", "t"))
+	created := info(t, h).Created
+	for _, other := range []time.Time{created.Add(-time.Second), created.Add(time.Second)} {
+		followStream(t, h, messaging.StreamFollowOptions{Created: other}).replaced(t)
+	}
+}
+
+func testFollowStreamZeroCreatedEndsOnRecreate(t *testing.T, h history) {
+	appended(t, h, "journal.a", 0, ev("1", "t"))
+	f := followStream(t, h, messaging.StreamFollowOptions{})
+	f.expect(t, "1")
+	h.Recreate()
+	appended(t, h, "journal.a", 0, ev("after", "t"))
+	f.replaced(t)
+}
+
+func testFollowStreamMatchingCreated(t *testing.T, h history) {
+	first := appended(t, h, "journal.a", 0, ev("1", "t"))
+	f := followStream(t, h, messaging.StreamFollowOptions{Created: info(t, h).Created})
+	f.expect(t, "1")
+	appended(t, h, "journal.a", first, ev("2", "t"))
+	publish(t, h, ev("published", "journal.pub"))
+	f.expect(t, "2", "published")
+}
+
+func testFollowEndsOnRecreate(t *testing.T, h history) {
+	appended(t, h, "journal.a", 0, ev("1", "t"))
+	f := follow(t, h, "journal.a", 0, messaging.FollowOptions{Created: info(t, h).Created})
+	f.expect(t, "1")
+	h.Recreate()
+	appended(t, h, "journal.a", 0, ev("after", "t"))
+	f.replaced(t)
+}
+
+func testFollowEndsOnCreatedMismatch(t *testing.T, h history) {
+	appended(t, h, "journal.a", 0, ev("1", "t"))
+	created := info(t, h).Created
+	for _, other := range []time.Time{created.Add(-time.Second), created.Add(time.Second)} {
+		follow(t, h, "journal.a", 0, messaging.FollowOptions{Created: other}).replaced(t)
+	}
+}
+
+func testFollowZeroCreatedEndsOnRecreate(t *testing.T, h history) {
+	appended(t, h, "journal.a", 0, ev("1", "t"))
+	f := follow(t, h, "journal.a", 0, messaging.FollowOptions{})
+	f.expect(t, "1")
+	h.Recreate()
+	appended(t, h, "journal.a", 0, ev("after", "t"))
+	f.replaced(t)
+}
+
+func testFollowMatchingCreated(t *testing.T, h history) {
+	first := appended(t, h, "journal.a", 0, ev("1", "t"))
+	f := follow(t, h, "journal.a", 0, messaging.FollowOptions{Created: info(t, h).Created})
+	f.expect(t, "1")
+	appended(t, h, "journal.a", first, ev("2", "t"))
+	f.expect(t, "2")
+}
+
 func testGetEvent(t *testing.T, h history) {
 	full := fullEvent()
 	seq := appended(t, h, "journal.a", 0, full)
@@ -419,5 +527,45 @@ func testGetMissing(t *testing.T, h history) {
 	next := appended(t, h, "journal.a", last, ev("2", "t"))
 	if got, err := h.Get(context.Background(), next); err != nil || got.Event.ID != "2" {
 		t.Errorf("Get %d after its append = %s, %v; want event 2", next, got.Event.ID, err)
+	}
+}
+
+func info(t *testing.T, h history) messaging.StreamInfo {
+	t.Helper()
+	got, err := h.Info(context.Background())
+	if err != nil {
+		t.Fatalf("Info: %v", err)
+	}
+	return got
+}
+
+func testInfo(t *testing.T, h history) {
+	empty := info(t, h)
+	if empty.Created.IsZero() {
+		t.Fatal("Info reports a zero Created, want when the stream was created")
+	}
+	if loc := empty.Created.Location(); loc != time.UTC {
+		t.Errorf("Info reports Created in %v, want UTC", loc)
+	}
+	if empty.LastSequence != 0 {
+		t.Errorf("Info of an empty stream reports LastSequence %d, want 0", empty.LastSequence)
+	}
+
+	first := appended(t, h, "journal.a", 0, ev("1", "t"))
+	if got := info(t, h); got.LastSequence != first {
+		t.Errorf("Info after an append reports LastSequence %d, want the append's %d", got.LastSequence, first)
+	}
+	publish(t, h, ev("published", "journal.pub"))
+	pub := sequenceOf(t, scan(t, h, messaging.ScanOptions{}), "published")
+	if got := info(t, h); got.LastSequence != pub {
+		t.Errorf("Info after a publish reports LastSequence %d, want the published event's %d", got.LastSequence, pub)
+	}
+	second := appended(t, h, "journal.a", first, ev("2", "t"))
+	got := info(t, h)
+	if got.LastSequence != second {
+		t.Errorf("Info after a second append reports LastSequence %d, want the append's %d", got.LastSequence, second)
+	}
+	if !got.Created.Equal(empty.Created) {
+		t.Errorf("Info reports Created %v after events, want %v: the stream was not recreated", got.Created, empty.Created)
 	}
 }

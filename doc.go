@@ -18,10 +18,13 @@
 //     the subject's last
 //   - [History], which scans the broker's stream across subjects as
 //     [Entry] values, follows it across subjects as its events are stored,
-//     and gets one event by its stream sequence; [ScanOptions], which
-//     shapes what a scan yields; [StreamFollowOptions], which shapes what a
-//     stream follow yields; and [ErrNotFound], the error of a get at a
-//     sequence the stream does not hold
+//     gets one event by its stream sequence, and reports the stream's
+//     creation time and last sequence; [ScanOptions], which shapes what a
+//     scan yields; [StreamFollowOptions], which shapes what a stream follow
+//     yields; [StreamInfo], what [History.Info] reports; [ErrNotFound],
+//     the error of a get at a sequence the stream does not hold; and
+//     [ErrStreamReplaced], the error that ends a follow whose stream is
+//     deleted or recreated
 //   - [Queue], which holds durable jobs until a worker acknowledges or the
 //     queue dead-letters them; [Worker], a durable group of workers on it,
 //     with [Worker.Validate], [Worker.Normalize], the form a provider

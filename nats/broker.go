@@ -19,8 +19,11 @@ import (
 )
 
 const (
-	connectWait = 10 * time.Second
-	releaseWait = 10 * time.Second
+	connectWait    = 10 * time.Second
+	releaseWait    = 10 * time.Second
+	followInactive = 5 * time.Minute
+	followRetry    = time.Second
+	followRetryMax = 10 * time.Second
 )
 
 // ErrNotStarted is the failure of a call that needs the connection, made
@@ -378,18 +381,29 @@ func (b *Broker) read(ctx context.Context, subject string, after uint64, yield f
 // Follow yields subject's events after the stream sequence after, 0 for
 // all, in sequence order, each with its stream sequence: first those
 // stored, then each as it is stored, until ctx ends; it implements
-// [messaging.Journal.Follow]. It reads through an ordered consumer filtered
-// on subject, which delivers headers only under
-// [messaging.FollowOptions.HeadersOnly], so each event has a nil Data.
-// When the server loses the consumer, as it deletes one idle past its
-// inactive threshold, five minutes, while the loop body blocks, the follow
-// re-creates it after the last event yielded, so no event is lost or
-// repeated, retrying without limit until ctx ends: a deleted stream never
-// yields an error. When ctx ends the follow ends
-// without an error, whether it is waiting, re-creating its consumer, or
-// still yielding stored events. A message that does not decode yields its
-// error and ends the follow. The consumer is deleted when the follow ends,
-// whether ctx ended, it failed, or it was stopped early.
+// [messaging.Journal.Follow]. It reads through an ephemeral consumer
+// filtered on subject, in memory, acknowledging nothing, which delivers
+// headers only under [messaging.FollowOptions.HeadersOnly], so each event
+// has a nil Data.
+//
+// Each time it creates its consumer, at its start and whenever it re-creates
+// it, the follow then asks the server for the stream's info. A stream that
+// no longer exists, or whose creation time is not
+// [messaging.FollowOptions.Created], or the one it found at its start when
+// that is zero, yields an error wrapping [messaging.ErrStreamReplaced],
+// marked by [event.Permanent], and ends the follow. The follow re-creates its
+// consumer, after the last event yielded, so no event is lost or repeated,
+// when the server loses it, as it deletes one idle past its inactive
+// threshold, five minutes, while the loop body blocks, or one on a deleted
+// stream; when its heartbeats stop; and when a delivery is missing. While the
+// server cannot be reached it retries, first at once and then after a wait
+// that doubles from one second to ten, until ctx ends. When ctx ends the
+// follow ends without an error, whether it is waiting, re-creating its
+// consumer, or still yielding stored events. A message that does not decode
+// yields its error and ends the follow, as does the connection's close, or a
+// failure to create the consumer or read the stream's info at the start.
+// The consumer is deleted when the follow ends, whether ctx ended, it
+// failed, or it was stopped early.
 //
 // Whether or not the broker is started, Follow yields as its single error
 // a subject that breaks [messaging.CheckType], and a subject outside Prefix
@@ -407,7 +421,7 @@ func (b *Broker) follow(ctx context.Context, subject string, after uint64, opts 
 	if err != nil {
 		return err
 	}
-	return c.follow(ctx, "follow "+subject, []string{subject}, after, opts.HeadersOnly, yield)
+	return c.follow(ctx, "follow "+subject, []string{subject}, after, opts.HeadersOnly, opts.Created, yield)
 }
 
 // FollowStream yields the stream's events after
@@ -416,16 +430,19 @@ func (b *Broker) follow(ctx context.Context, subject string, after uint64, opts 
 // empty, in sequence order, each with its stream sequence: first those
 // stored, then each as it is stored, until ctx ends; it implements
 // [messaging.History.FollowStream]. A stream whose subjects are wider than
-// Prefix.> yields only the events under Prefix. It reads through one ordered
-// consumer filtered on those subjects, which delivers headers only under
+// Prefix.> yields only the events under Prefix. It reads through one
+// ephemeral consumer filtered on those subjects, in memory, acknowledging
+// nothing, which delivers headers only under
 // [messaging.StreamFollowOptions.HeadersOnly], so each event has a nil Data.
-// It re-creates a lost consumer as [Broker.Follow] does, after the last
-// event yielded, so no event is lost or repeated, retrying without limit
-// until ctx ends: a deleted stream never yields an error. When ctx ends the
-// follow ends without an error, whether it is waiting, re-creating its
-// consumer, or still yielding stored events. A message that does not decode
-// yields its error and ends the follow. The consumer is deleted when the
-// follow ends, whether ctx ended, it failed, or it was stopped early.
+// It checks the stream against [messaging.StreamFollowOptions.Created] and
+// re-creates its consumer as [Broker.Follow] does: a deleted or recreated
+// stream yields an error wrapping [messaging.ErrStreamReplaced], marked by
+// [event.Permanent], and ends the follow, and a lost consumer is re-created
+// after the last event yielded, so no event is lost or repeated. When ctx
+// ends the follow ends without an error, whether it is waiting, re-creating
+// its consumer, or still yielding stored events. A message that does not
+// decode yields its error and ends the follow. The consumer is deleted when
+// the follow ends, whether ctx ended, it failed, or it was stopped early.
 //
 // Whether or not the broker is started, FollowStream yields as its single
 // error, marked by [event.Permanent], a type that breaks
@@ -444,39 +461,135 @@ func (b *Broker) followStream(ctx context.Context, opts messaging.StreamFollowOp
 	if err != nil {
 		return err
 	}
-	return c.follow(ctx, "follow stream", subjects, opts.After, opts.HeadersOnly, yield)
+	return c.follow(ctx, "follow stream", subjects, opts.After, opts.HeadersOnly, opts.Created, yield)
 }
 
-func (c *conn) follow(ctx context.Context, op string, subjects []string, after uint64, headersOnly bool, yield func(messaging.Entry, error) bool) error {
-	msgs, stop, err := c.ordered(ctx, subjects, after, headersOnly)
-	if err != nil {
+func (c *conn) follow(ctx context.Context, op string, subjects []string, after uint64, headersOnly bool, created time.Time, yield func(messaging.Entry, error) bool) error {
+	cfg := jetstream.ConsumerConfig{
+		DeliverPolicy:     jetstream.DeliverByStartSequencePolicy,
+		AckPolicy:         jetstream.AckNonePolicy,
+		InactiveThreshold: followInactive,
+		Replicas:          1,
+		MemoryStorage:     true,
+		HeadersOnly:       headersOnly,
+	}
+	if len(subjects) == 1 {
+		cfg.FilterSubject = subjects[0]
+	} else {
+		cfg.FilterSubjects = subjects
+	}
+	var wait time.Duration
+	for started := false; ; started = true {
+		cfg.OptStartSeq = after + 1
+		cons, err := c.consumer(ctx, op, cfg, &created)
 		if ctx.Err() != nil {
+			if err == nil {
+				release(ctx, c.stream, cons)
+			}
 			return nil
 		}
-		return fmt.Errorf("nats: %s: %w", op, err)
+		if errors.Is(err, messaging.ErrStreamReplaced) {
+			return err
+		}
+		if err != nil {
+			if !started {
+				return fmt.Errorf("nats: %s: %w", op, err)
+			}
+			wait = min(max(2*wait, followRetry), followRetryMax)
+			if !pause(ctx, wait) {
+				return nil
+			}
+			continue
+		}
+		wait = 0
+		var done bool
+		after, done, err = c.deliver(ctx, op, cons, yield, after)
+		if done {
+			return err
+		}
 	}
-	defer stop()
+}
+
+func (c *conn) consumer(ctx context.Context, op string, cfg jetstream.ConsumerConfig, created *time.Time) (jetstream.Consumer, error) {
+	cons, err := c.stream.CreateConsumer(ctx, cfg)
+	info, ierr := c.stream.Info(ctx)
+	if ierr == nil || errors.Is(ierr, jetstream.ErrStreamNotFound) {
+		ierr = replaced(op, c.stream.CachedInfo().Config.Name, info, created)
+	}
+	switch {
+	case ierr == nil:
+		return cons, err
+	case err == nil:
+		release(ctx, c.stream, cons)
+		return nil, ierr
+	case errors.Is(ierr, messaging.ErrStreamReplaced):
+		return nil, ierr
+	}
+	return nil, err
+}
+
+func replaced(op, stream string, info *jetstream.StreamInfo, created *time.Time) error {
+	if info == nil {
+		return event.Permanent(fmt.Errorf("nats: %s: stream %s deleted: %w", op, stream, messaging.ErrStreamReplaced))
+	}
+	got := info.Created.UTC()
+	if created.IsZero() {
+		*created = got
+	}
+	if !got.Equal(*created) {
+		return event.Permanent(fmt.Errorf("nats: %s: stream %s created at %s, want %s: %w", op, stream, got.Format(time.RFC3339Nano), created.Format(time.RFC3339Nano), messaging.ErrStreamReplaced))
+	}
+	return nil
+}
+
+func (c *conn) deliver(ctx context.Context, op string, cons jetstream.Consumer, yield func(messaging.Entry, error) bool, after uint64) (uint64, bool, error) {
+	defer release(ctx, c.stream, cons)
+	msgs, err := cons.Messages()
+	if err != nil {
+		return after, ctx.Err() != nil, nil
+	}
+	defer msgs.Stop()
 	defer context.AfterFunc(ctx, msgs.Stop)()
+	var delivered uint64
 	for {
 		m, err := msgs.Next(jetstream.NextContext(ctx))
 		if ctx.Err() != nil {
-			return nil
+			return after, true, nil
+		}
+		if errors.Is(err, jetstream.ErrMsgIteratorClosed) {
+			return after, true, fmt.Errorf("nats: %s: %w", op, err)
 		}
 		if err != nil {
-			return fmt.Errorf("nats: %s: %w", op, err)
+			return after, false, nil
 		}
 		meta, err := m.Metadata()
 		if err != nil {
-			return fmt.Errorf("nats: %s: %w", op, err)
+			return after, true, fmt.Errorf("nats: %s: %w", op, err)
 		}
+		if meta.Sequence.Consumer != delivered+1 {
+			return after, false, nil
+		}
+		delivered = meta.Sequence.Consumer
 		seq := meta.Sequence.Stream
 		e, err := event.Decode(event.Header(m.Headers()), m.Data())
 		if err != nil {
-			return fmt.Errorf("nats: %s: message %d: %w", op, seq, err)
+			return after, true, fmt.Errorf("nats: %s: message %d: %w", op, seq, err)
 		}
 		if ctx.Err() != nil || !yield(messaging.Entry{Event: e, Sequence: seq}, nil) {
-			return nil
+			return after, true, nil
 		}
+		after = seq
+	}
+}
+
+func pause(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
 	}
 }
 
@@ -596,6 +709,24 @@ func (b *Broker) Get(ctx context.Context, seq uint64) (messaging.Entry, error) {
 		return messaging.Entry{}, fmt.Errorf("nats: get %d: %w", seq, err)
 	}
 	return messaging.Entry{Event: e, Sequence: seq}, nil
+}
+
+// Info returns the stream's creation time, in UTC, and its last stored
+// sequence, 0 when it is empty; it implements [messaging.History.Info]. It
+// asks the server each call, so Created changes once the stream is deleted
+// and created again. A stream that no longer exists fails wrapping
+// [jetstream.ErrStreamNotFound]. Info fails with [ErrNotStarted] before
+// Start.
+func (b *Broker) Info(ctx context.Context) (messaging.StreamInfo, error) {
+	c := b.conn.Load()
+	if c == nil {
+		return messaging.StreamInfo{}, ErrNotStarted
+	}
+	info, err := c.stream.Info(ctx)
+	if err != nil {
+		return messaging.StreamInfo{}, fmt.Errorf("nats: info %s: %w", b.cfg.Stream, err)
+	}
+	return messaging.StreamInfo{Created: info.Created.UTC(), LastSequence: info.State.LastSeq}, nil
 }
 
 func (b *Broker) journal(op, subject string) (*conn, error) {

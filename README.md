@@ -28,17 +28,20 @@ its provider's.
   and `ErrConflict`, appends to a subject of the broker's stream, reads the subject back, and
   follows it as its events are stored, through `Follow` and its `FollowOptions`. Its `History`,
   with `ScanOptions` and `ErrNotFound`, scans the stream across subjects, follows it across
-  subjects as its events are stored, through `FollowStream` and its `StreamFollowOptions`, and
-  gets one event by its stream sequence. Its `Queue`, with `Worker` and `DeadLetter`, holds
-  durable jobs apart from the broker's stream until one worker of a group acknowledges each or
-  the queue dead-letters it, and `Runtime.Work` builds the reactor that runs a worker group's
-  jobs.
+  subjects as its events are stored, through `FollowStream` and its `StreamFollowOptions`, gets
+  one event by its stream sequence, and reports the stream's creation time and last sequence,
+  through `Info` and its `StreamInfo`. `ErrStreamReplaced` ends either follow when its stream is
+  deleted or recreated. Its `Queue`, with `Worker` and `DeadLetter`, holds durable jobs apart from
+  the broker's stream until one worker of a group acknowledges each or the queue dead-letters it,
+  and `Runtime.Work` builds the reactor that runs a worker group's jobs.
 - `outbox` writes a command's events in the command's own transaction and relays them to the
   broker, quarantining a row that can never be published. `Outbox.Relay` takes its report,
   per-row timeout, last-pass drain, and gate as one `outbox.RelayOptions` value.
 - `inbox` is a consumer's claim on an event, so a redelivery is handled once.
 - `memory` is the in-memory provider, a `Broker` that is also a `Journal` and a `History`, and a
-  `Queue` beside them, for a service's tests and the conformance double.
+  `Queue` beside them, for a service's tests and the conformance double. `Broker.Recreate`
+  replaces its log with an empty one, as if its stream were recreated, for a test or a
+  development reset.
 - `messagingtest` is the conformance suite every provider passes: `Run` for the broker,
   `RunJournal` for the journal, `RunHistory` for the history, and `RunQueue` for the work queue.
 - `postgres` (sub-module) is the PostgreSQL engine: the outbox's and inbox's statements, the
@@ -46,11 +49,12 @@ its provider's.
   `InboxRetention`, that delete aged published and handled rows a budget at a time.
 - `nats` (sub-module) is the NATS JetStream provider. Its `Broker` runs on one stream, with a
   `Config` block that holds the stream's owner switch, and its sources bind durable pull
-  consumers. The `Broker` is also a `Journal`, which reads and follows a subject through ordered
-  consumers, and a `History`, which scans and follows the stream through ordered consumers and
-  gets an event by its sequence. Its `Queue` runs on a stream of its own with work-queue
-  retention, configured by its `QueueConfig` block. Its `natstest` package gives each test its
-  own stream.
+  consumers. The `Broker` is also a `Journal`, which reads a subject through an ordered consumer
+  and follows it through an ephemeral one, and a `History`, which scans the stream through an
+  ordered consumer and follows it through an ephemeral one, gets an event by its sequence, and
+  reports the stream's `StreamInfo` from the server. Its `Queue` runs on a stream of its own with
+  work-queue retention, configured by its `QueueConfig` block. Its `natstest` package gives each
+  test its own stream.
 
 The package documentation, `go doc github.com/standards-lab/go-messaging/...`, is the reference
 for each exported name; each package's `doc.go` inventories its exports.
