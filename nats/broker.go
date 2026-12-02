@@ -516,15 +516,16 @@ func (c *conn) consumer(ctx context.Context, op string, cfg jetstream.ConsumerCo
 	if ierr == nil || errors.Is(ierr, jetstream.ErrStreamNotFound) {
 		ierr = replaced(op, c.stream.CachedInfo().Config.Name, info, created)
 	}
-	if ierr != nil {
-		if err == nil {
-			release(ctx, c.stream, cons)
-		}
-		if errors.Is(ierr, messaging.ErrStreamReplaced) || err == nil {
-			return nil, ierr
-		}
+	switch {
+	case ierr == nil:
+		return cons, err
+	case err == nil:
+		release(ctx, c.stream, cons)
+		return nil, ierr
+	case errors.Is(ierr, messaging.ErrStreamReplaced):
+		return nil, ierr
 	}
-	return cons, err
+	return nil, err
 }
 
 func replaced(op, stream string, info *jetstream.StreamInfo, created *time.Time) error {

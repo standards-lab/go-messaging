@@ -315,9 +315,7 @@ func TestInfoFollowsTheStreamsRecreation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Info: %v", err)
 	}
-	if err := js.DeleteStream(ctx, stream); err != nil {
-		t.Fatalf("delete stream %s: %v", stream, err)
-	}
+	deleteStream(t, js, stream)
 	_, err = b.Info(ctx)
 	if !errors.Is(err, jetstream.ErrStreamNotFound) || !strings.Contains(err.Error(), stream) {
 		t.Fatalf("Info of the deleted stream = %v, want ErrStreamNotFound naming %s", err, stream)
