@@ -430,8 +430,9 @@ func (b *Broker) follow(ctx context.Context, subject string, after uint64, opts 
 // empty, in sequence order, each with its stream sequence: first those
 // stored, then each as it is stored, until ctx ends; it implements
 // [messaging.History.FollowStream]. A stream whose subjects are wider than
-// Prefix.> yields only the events under Prefix. It reads through one ordered
-// consumer filtered on those subjects, which delivers headers only under
+// Prefix.> yields only the events under Prefix. It reads through one
+// ephemeral consumer filtered on those subjects, in memory, acknowledging
+// nothing, which delivers headers only under
 // [messaging.StreamFollowOptions.HeadersOnly], so each event has a nil Data.
 // It checks the stream against [messaging.StreamFollowOptions.Created] and
 // re-creates its consumer as [Broker.Follow] does: a deleted or recreated
