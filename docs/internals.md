@@ -100,32 +100,47 @@ store ──take──▶ claimed ──settle(nil)──▶ gone
 - **Follow.** A follow, on a subject or across the stream, reads through an ephemeral consumer it
   creates itself, starting at the sequence after the last event yielded, with no acknowledgements,
   memory storage, one replica, and a five-minute inactive threshold. It doesn't use nats.go's
-  ordered consumer, whose internal reset re-creates the consumer on whatever stream has the name,
-  so a follow on a recreated stream went on at the old sequence and one on a deleted stream
-  retried without limit. The follow deletes its consumer and creates another, at once, when the
-  server loses it, when its heartbeats stop, and when a delivery's consumer sequence is not one
-  past the last, which means a message was missed. Each time it creates the consumer, the follow
-  then reads the stream's info, and a missing stream, or a creation time other than `Created`,
-  ends the follow with `ErrStreamReplaced`, marked permanent. A zero `Created` takes the creation
-  time the follow reads at its start. The info is read after the create, not before, so a
-  recreation between the two is still caught: the consumer was made on the old stream, and the
-  info reports the new one. A failure to create the consumer or read the info at the start ends
-  the follow with that error. A later failure counts as transient: the follow tries again after a
-  wait that starts at one second and doubles up to ten, until its context ends, and a successful
-  create resets the wait. A connection closed for good ends the follow with its error.
+  ordered consumer, whose internal reset re-creates the consumer on whatever stream has the name, so
+  a follow on a recreated stream went on at the old sequence and one on a deleted stream retried
+  without limit. The follow deletes its consumer and creates another, at once, when the server loses
+  it, when its heartbeats stop, and when a delivery's consumer sequence is not one past the last,
+  which means a message was missed. It pulls with a five-second expiry and a one-second heartbeat in
+  place of nats.go's thirty and fifteen, so a follow that has caught up and waits notices a lost
+  consumer within two seconds of its last heartbeat. The server tells a parked pull that its
+  consumer was deleted, but a pull sent while the consumer is gone, as after a reconnect, gets only
+  a no-responders status, which nats.go passes over; the missed heartbeat is what ends the wait, and
+  the follow re-creates its consumer and checks the stream as on any other loss. Each time it
+  creates the consumer, the follow then reads the stream's info, and a missing stream, or a creation
+  time other than `Created`, ends the follow with `ErrStreamReplaced`, marked permanent. A zero
+  `Created` takes the creation time the follow reads at its start. The info is read after the
+  create, not before, so a recreation between the two is still caught: the consumer was made on the
+  old stream, and the info reports the new one. A failure to create the consumer or read the info at
+  the start ends the follow with that error. A later failure counts as transient: the follow tries
+  again after a wait that starts at one second and doubles up to ten, until its context ends, and a
+  successful create resets the wait. A connection closed for good ends the follow with its error.
 - **Binding.** The durable consumer is derived from the normalized subscription the same way for
   every member, its filter subjects the subscription's types, since each type is its subject. So
   the members of a Name bind one consumer, and a different subscription under the Name fails to
   bind. A MaxDeliver of 0 becomes JetStream's unlimited, -1, and the filter subjects are a clone,
-  so the consumer's configuration shares no array with the subscription.
+  so the consumer's configuration shares no array with the subscription. A member records its
+  stream's creation time when it binds. When it loses its consumer, it reads the stream's info: a
+  new creation time means the stream was deleted and created again, and the member binds the
+  consumer again with the same configuration and records the new time, so a recreation under a
+  running service costs a rebind, which the member reports, not the service. The new consumer
+  starts per its deliver policy on the new stream. The same creation time means only the consumer
+  was deleted, and the member ends with that error rather than replay the stream from its deliver
+  policy. A missing stream is read again every 100ms for two seconds, since a recreation deletes
+  the stream before it creates it, and then the member ends with the deletion and the failed read
+  as its error.
 - **Pulls.** Each pull is bounded, so a pull the server holds for a member that has stopped
   expires soon, and its deadline sets the pull's expiry on the server. An empty pull is a healthy
   one while the connection is up. Most failures are transient, such as a reconnect or a leader
   election. While the connection is down the client buffers the pull request and nothing answers,
   so the pull ends as an empty one would; that is a failure too, named for the connection's state.
-  A deleted consumer or stream is not transient: its pulls fail with no responders, so after a few
-  failures the member asks the server whether its consumer still exists, which it can do only
-  while connected.
+  A deleted consumer is not transient. A pull the server holds when it deletes the consumer ends
+  with consumer deleted, and later pulls fail with no responders, so after one of those, or a few
+  other failures, the member asks the server whether its consumer still exists, which it can do
+  only while connected. Either way the member checks its stream, as Binding describes.
 - **Deliveries.** The attempt comes from the server's delivered count, so a message whose metadata
   does not parse has none to give and is terminated unhandled. A handler that misses its deadline,
   receipt plus the subscription's AckWait, has its outcome dropped, and the server redelivers the

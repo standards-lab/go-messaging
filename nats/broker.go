@@ -19,11 +19,13 @@ import (
 )
 
 const (
-	connectWait    = 10 * time.Second
-	releaseWait    = 10 * time.Second
-	followInactive = 5 * time.Minute
-	followRetry    = time.Second
-	followRetryMax = 10 * time.Second
+	connectWait     = 10 * time.Second
+	releaseWait     = 10 * time.Second
+	followInactive  = 5 * time.Minute
+	followRetry     = time.Second
+	followRetryMax  = 10 * time.Second
+	followExpiry    = 5 * time.Second
+	followHeartbeat = time.Second
 )
 
 // ErrNotStarted is the failure of a call that needs the connection, made
@@ -395,15 +397,18 @@ func (b *Broker) read(ctx context.Context, subject string, after uint64, yield f
 // consumer, after the last event yielded, so no event is lost or repeated,
 // when the server loses it, as it deletes one idle past its inactive
 // threshold, five minutes, while the loop body blocks, or one on a deleted
-// stream; when its heartbeats stop; and when a delivery is missing. While the
-// server cannot be reached it retries, first at once and then after a wait
-// that doubles from one second to ten, until ctx ends. When ctx ends the
-// follow ends without an error, whether it is waiting, re-creating its
-// consumer, or still yielding stored events. A message that does not decode
-// yields its error and ends the follow, as does the connection's close, or a
-// failure to create the consumer or read the stream's info at the start.
-// The consumer is deleted when the follow ends, whether ctx ended, it
-// failed, or it was stopped early.
+// stream; when its heartbeats stop; and when a delivery is missing. It pulls
+// with a five-second expiry and a one-second heartbeat, so a follow that has
+// caught up and waits notices a lost consumer, and so a deleted or recreated
+// stream, within two seconds of its last heartbeat. While the server cannot
+// be reached it retries, first at once and then after a wait that doubles
+// from one second to ten, until ctx ends. When ctx ends the follow ends
+// without an error, whether it is waiting, re-creating its consumer, or
+// still yielding stored events. A message that does not decode yields its
+// error and ends the follow, as does the connection's close, or a failure to
+// create the consumer or read the stream's info at the start. The consumer
+// is deleted when the follow ends, whether ctx ended, it failed, or it was
+// stopped early.
 //
 // Whether or not the broker is started, Follow yields as its single error
 // a subject that breaks [messaging.CheckType], and a subject outside Prefix
@@ -544,7 +549,7 @@ func replaced(op, stream string, info *jetstream.StreamInfo, created *time.Time)
 
 func (c *conn) deliver(ctx context.Context, op string, cons jetstream.Consumer, yield func(messaging.Entry, error) bool, after uint64) (uint64, bool, error) {
 	defer release(ctx, c.stream, cons)
-	msgs, err := cons.Messages()
+	msgs, err := cons.Messages(jetstream.PullExpiry(followExpiry), jetstream.PullHeartbeat(followHeartbeat))
 	if err != nil {
 		return after, ctx.Err() != nil, nil
 	}

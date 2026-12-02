@@ -295,6 +295,46 @@ func TestQueueLostExtensionEndsHandler(t *testing.T) {
 	}
 }
 
+func TestQueueWorkerRebindsOnRecreatedStream(t *testing.T) {
+	q, url, cfg := ownerQueue(t)
+	var r reports
+	src, err := q.Subscribe(messaging.Worker{Name: "reborn", MaxDeliver: 3, DeadLetter: cfg.DeadLetter}, r.report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan string, 16)
+	done := receive(t, src, func(_ context.Context, e event.Event) error {
+		got <- e.ID
+		return nil
+	})
+	eventually(t, "the worker to be receiving", src.Ready)
+	recreateStream(t, jetStream(t, url), cfg.Stream)
+	eventually(t, "the worker to report its rebind", func() bool { return reported(r.seen(), "bound again") })
+	if err := q.Enqueue(t.Context(), event.Event{ID: "new", Source: "/test", Type: "t", Data: []byte("{}")}); err != nil {
+		t.Fatal(err)
+	}
+	awaitID(t, got, done, "new")
+}
+
+func TestQueueWorkerDeletedConsumerEndsReceive(t *testing.T) {
+	q, url, cfg := ownerQueue(t)
+	src, err := q.Subscribe(messaging.Worker{Name: "doomed", MaxDeliver: 3, DeadLetter: cfg.DeadLetter}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := receive(t, src, func(context.Context, event.Event) error { return nil })
+	eventually(t, "the worker to be receiving", src.Ready)
+	ctx, cancel := context.WithTimeout(t.Context(), failsafe)
+	defer cancel()
+	if err := jetStream(t, url).DeleteConsumer(ctx, cfg.Stream, "doomed"); err != nil {
+		t.Fatal(err)
+	}
+	err = ended(t, done, "its consumer was deleted")
+	if !errors.Is(err, jetstream.ErrConsumerDeleted) && !errors.Is(err, jetstream.ErrConsumerNotFound) {
+		t.Errorf("Receive = %v, want its consumer's deletion", err)
+	}
+}
+
 func held(t *testing.T, js jetstream.JetStream, stream, subject string) uint64 {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), failsafe)

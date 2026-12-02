@@ -7,6 +7,25 @@ changelog covers this sub-module only; the base module keeps its own.
 
 ## [Unreleased]
 
+## [v0.10.1] - 2026-12-02
+
+### Fixed
+
+- `Broker.Follow` and `Broker.FollowStream` notice a deleted or recreated stream while they wait,
+  having caught up, and end with `messaging.ErrStreamReplaced` within a few seconds, as a follow
+  that is yielding events does. Before, a follow whose pull reached the server after its consumer
+  was gone, as after a reconnect, waited out nats.go's defaults, a thirty-second expiry and a
+  fifteen-second heartbeat, before it re-created its consumer and checked the stream. Each follow
+  now pulls with a five-second expiry and a one-second heartbeat, so the missed heartbeat ends
+  the wait within two seconds.
+- A source from `Broker.Subscribe` or `Queue.Subscribe` whose durable consumer is lost because
+  its stream was deleted and created again, found with a creation time other than the one it
+  bound on, binds the consumer again with the same configuration, reports the rebind, and goes on
+  receiving; the new consumer starts per its deliver policy on the new stream. Before, `Receive`
+  ended with `nats: receive <name>: nats: consumer deleted`, which failed the reactor and its
+  service. A consumer deleted on an unchanged stream still ends `Receive` with its error, and so
+  does a stream deleted and not created again within two seconds.
+
 ## [v0.10.0] - 2026-12-02
 
 ### Added
@@ -228,7 +247,8 @@ changelog covers this sub-module only; the base module keeps its own.
   (`nats:2.15.1-alpine`, JetStream on tmpfs), through `mise run integration:nats`.
 - The module requires `go-messaging` v0.1.0, go-core v0.10.0, and nats.go v1.54.0.
 
-[Unreleased]: https://github.com/standards-lab/go-messaging/compare/nats/v0.10.0...HEAD
+[Unreleased]: https://github.com/standards-lab/go-messaging/compare/nats/v0.10.1...HEAD
+[v0.10.1]: https://github.com/standards-lab/go-messaging/compare/nats/v0.10.0...nats/v0.10.1
 [v0.10.0]: https://github.com/standards-lab/go-messaging/compare/nats/v0.9.0...nats/v0.10.0
 [v0.9.0]: https://github.com/standards-lab/go-messaging/compare/nats/v0.8.0...nats/v0.9.0
 [v0.8.0]: https://github.com/standards-lab/go-messaging/compare/nats/v0.7.0...nats/v0.8.0

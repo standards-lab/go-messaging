@@ -606,3 +606,69 @@ func endsReplaced(t *testing.T, name string, got <-chan followed) {
 		}
 	}
 }
+
+const idleNotice = 6 * time.Second
+
+func TestIdleFollowEndsOnReplacedStream(t *testing.T) {
+	for name, follow := range map[string]func(ctx context.Context, b *nats.Broker, subject string) iter.Seq2[messaging.Entry, error]{
+		"Follow": func(ctx context.Context, b *nats.Broker, subject string) iter.Seq2[messaging.Entry, error] {
+			return b.Follow(ctx, subject, 0, messaging.FollowOptions{})
+		},
+		"FollowStream": func(ctx context.Context, b *nats.Broker, _ string) iter.Seq2[messaging.Entry, error] {
+			return b.FollowStream(ctx, messaging.StreamFollowOptions{})
+		},
+	} {
+		for change, replace := range map[string]func(t *testing.T, js jetstream.JetStream, stream string){
+			"deleted":   deleteStream,
+			"recreated": recreateStream,
+		} {
+			t.Run(name+"/"+change, func(t *testing.T) {
+				url := natstest.Open(t)
+				stream, prefix := natstest.Scratch(t, url)
+				f, relayed := forward(t, url)
+				b := started(t, nats.Config{URL: relayed, Stream: stream, Prefix: prefix, Owner: new(true)})
+				subject := prefix + ".journal"
+				if _, err := b.Append(t.Context(), subject, 0, event.Event{ID: "1", Source: "/test", Type: prefix + ".t"}); err != nil {
+					t.Fatalf("Append: %v", err)
+				}
+				got := make(chan error, 16)
+				go func() {
+					defer close(got)
+					for _, err := range follow(t.Context(), b, subject) {
+						got <- err
+					}
+				}()
+				select {
+				case err := <-got:
+					if err != nil {
+						t.Fatalf("%s: %v", name, err)
+					}
+				case <-time.After(failsafe):
+					t.Fatal("timed out waiting for the stored event")
+				}
+
+				f.Sever()
+				eventually(t, "the follow's connection to drop", func() bool { return !b.Conn().IsConnected() })
+				replace(t, jetStream(t, url), stream)
+				f.Restore(t)
+				eventually(t, "the follow's connection to return", b.Conn().IsConnected)
+				select {
+				case err := <-got:
+					if !errors.Is(err, messaging.ErrStreamReplaced) || !event.IsPermanent(err) {
+						t.Fatalf("the idle follow yielded %v, want a permanent ErrStreamReplaced", err)
+					}
+				case <-time.After(idleNotice):
+					t.Fatalf("the idle follow did not end within %v of its stream being %s", idleNotice, change)
+				}
+				select {
+				case err, ok := <-got:
+					if ok {
+						t.Errorf("the follow yielded %v after ErrStreamReplaced, want it to end", err)
+					}
+				case <-time.After(failsafe):
+					t.Fatal("the follow did not end after ErrStreamReplaced")
+				}
+			})
+		}
+	}
+}
