@@ -407,7 +407,7 @@ subject's follow does, and it deletes the consumer when it ends. It refuses, as 
 a type outside the broker's `Prefix`. Before `Start`, a stream follow whose types pass those checks
 yields `nats.ErrNotStarted`.
 
-## The stream's info
+## Reading the stream's info
 
 `History.Info` reports the stream as a `messaging.StreamInfo`: `Created`, when the stream was
 created, in UTC, and `LastSequence`, its last stored sequence, 0 when it is empty. A service that
@@ -428,17 +428,17 @@ if !info.Created.Equal(saved.Created) || saved.Cursor > info.LastSequence {
 the saved sequences no longer name the events they did. The memory broker's `Created` is when
 `memory.New` made it, or when `memory.Broker.Recreate` last replaced its log.
 
-On NATS, `Info` asks the server for the stream's info on each call. A stream that has been deleted
-fails with an error wrapping `jetstream.ErrStreamNotFound`, and once the stream is created again,
-`Created` is the new stream's. Before `Start`, `Info` returns `nats.ErrNotStarted`.
+On NATS, `Info` asks the server for the stream's info on each call, so once a deleted stream is
+created again, `Created` is the new stream's. While the stream is deleted, `Info` fails with an
+error wrapping `jetstream.ErrStreamNotFound`. Before `Start`, `Info` returns `nats.ErrNotStarted`.
 
 ## Following a recreated stream
 
-A follow that resumes from a saved cursor holds sequences of one stream. When that stream is
-deleted, or deleted and created again, the sequences name other events, or none, so the follow
-ends: it yields an error wrapping `messaging.ErrStreamReplaced`, marked `event.Permanent`, and
-yields nothing more. `FollowOptions.Created` and `StreamFollowOptions.Created` name the stream the
-follow is for, by the `Created` that `Info` reported when the cursor was saved:
+A saved cursor is a sequence of one stream. When that stream is deleted, or deleted and created
+again, the cursor's sequence names another event, or none, so a follow that resumes from it ends:
+it yields an error wrapping `messaging.ErrStreamReplaced`, marked `event.Permanent`, and yields
+nothing more. `FollowOptions.Created` and `StreamFollowOptions.Created` name the stream the follow
+is for, by the `Created` that `Info` reported when the cursor was saved:
 
 ```go
 opts := messaging.StreamFollowOptions{After: saved.Cursor, Created: saved.Created}
@@ -464,9 +464,11 @@ On NATS, a follow asks the server for the stream's info each time it creates its
 start and whenever it re-creates the consumer. Deleting the stream deletes the consumer, so the
 follow re-creates it, finds the stream missing or with a new `Created`, and ends. A connection
 loss on a stream that still exists, with the same `Created`, keeps the follow retrying until the
-server answers. `memory.Broker.Recreate` replaces the memory broker's log with an empty one, for a
-test of what follows a recreated stream or a development reset, and every memory follow ends with
-the same error.
+server answers.
+
+`memory.Broker.Recreate` replaces the memory broker's log with an empty one, for a test of what
+follows a recreated stream or a development reset, and every memory follow ends with the same
+error.
 
 ## The work queue
 

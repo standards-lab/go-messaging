@@ -9,29 +9,30 @@ only; the `postgres` and `nats` sub-modules keep their own.
 
 ### Added
 
-- `History.Info` and its `StreamInfo`, with `Created`, when the stream was created, in UTC, which
-  changes whenever the stream is recreated, and `LastSequence`, the stream's last stored
-  sequence, 0 when it is empty. **Breaking** for any other `History` implementer, which must add
-  `Info`.
+- `History.Info`, which reports the stream as a `StreamInfo`: `Created`, the stream's creation
+  time in UTC, which changes whenever the stream is recreated, and `LastSequence`, the stream's
+  last stored sequence, 0 when it is empty. **Breaking** for any other `History` implementer,
+  which must add `Info`.
 - `memory.Broker.Info`, which reports when `memory.New` made the broker, in UTC, and the log's
   last sequence, and the `Info` case in `messagingtest.RunHistory`, which every history provider
   now passes.
-- `ErrStreamReplaced`, which `Journal.Follow` and `History.FollowStream` wrap, marked
-  `event.Permanent`, when their stream is deleted or found with another creation time, at the
-  start or at any later point, and then end.
-- `FollowOptions.Created` and `StreamFollowOptions.Created`, the creation time, as `History.Info`
-  reports it, of the stream the follow is for. A stream found with another, or deleted, ends the
-  follow with `ErrStreamReplaced`; the zero value takes the stream as the follow finds it when it
-  starts, so a recreation after that still ends it. Each is a new field, additive.
+- `ErrStreamReplaced`, the error, marked `event.Permanent`, that ends a `Journal.Follow` or a
+  `History.FollowStream` whose stream is deleted or found with another creation time, at the
+  follow's start or later.
+- `FollowOptions.Created` and `StreamFollowOptions.Created`, which name the stream a follow is
+  for by its creation time, as `History.Info` reports it. A deleted stream, or one with another
+  creation time, ends the follow with `ErrStreamReplaced`. The zero value takes the stream the
+  follow finds at its start, so a later recreation still ends the follow. Both fields are
+  additive.
 - `memory.Broker.Recreate`, for a test or a development reset, which replaces the broker's log
   with an empty one created now: `Info` reports the later `Created`, the next event is sequence 1,
   the deduplication window is forgotten, each durable consumer starts again at the new log's
-  beginning, and every follow ends with `ErrStreamReplaced`. The memory follows check the log's
-  creation time each time they take the log.
+  beginning, and every follow ends with `ErrStreamReplaced`. Each memory follow compares the
+  log's creation time with its `Created` every time it reads the log.
 - `messagingtest.RunHistory` cases for each follow: a recreation mid-follow, a `Created` that does
   not match at the start, a zero `Created` with a later recreation, and a matching `Created`,
-  which follows normally. **Breaking** for a provider's conformance test: the broker
-  `RunHistory` takes must now also have a `Recreate()` that deletes its stream and creates it
+  which follows normally. **Breaking** for a provider's conformance test: the broker that
+  `RunHistory` takes must also have a `Recreate()` method that deletes its stream and creates it
   again, empty.
 
 ## [v0.9.0] - 2026-11-29

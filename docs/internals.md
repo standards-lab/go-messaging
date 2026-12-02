@@ -97,6 +97,22 @@ store ──take──▶ claimed ──settle(nil)──▶ gone
   sequence is at or before `after`, creates no consumer. An ordered consumer outlives the
   client's subscription until the server's inactivity threshold, so the read deletes it however
   the read ends.
+- **Follow.** A follow, on a subject or across the stream, reads through an ephemeral consumer it
+  creates itself, starting at the sequence after the last event yielded, with no acknowledgements,
+  memory storage, one replica, and a five-minute inactive threshold. It doesn't use nats.go's
+  ordered consumer, whose internal reset re-creates the consumer on whatever stream has the name,
+  so a follow on a recreated stream went on at the old sequence and one on a deleted stream
+  retried without limit. The follow deletes its consumer and creates another, at once, when the
+  server loses it, when its heartbeats stop, and when a delivery's consumer sequence is not one
+  past the last, which means a message was missed. Each time it creates the consumer, the follow
+  then reads the stream's info, and a missing stream, or a creation time other than `Created`,
+  ends the follow with `ErrStreamReplaced`, marked permanent. A zero `Created` takes the creation
+  time the follow reads at its start. The info is read after the create, not before, so a
+  recreation between the two is still caught: the consumer was made on the old stream, and the
+  info reports the new one. A failure to create the consumer or read the info at the start ends
+  the follow with that error. A later failure counts as transient: the follow tries again after a
+  wait that starts at one second and doubles up to ten, until its context ends, and a successful
+  create resets the wait. A connection closed for good ends the follow with its error.
 - **Binding.** The durable consumer is derived from the normalized subscription the same way for
   every member, its filter subjects the subscription's types, since each type is its subject. So
   the members of a Name bind one consumer, and a different subscription under the Name fails to

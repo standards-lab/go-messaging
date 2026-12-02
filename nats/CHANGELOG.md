@@ -9,29 +9,28 @@ changelog covers this sub-module only; the base module keeps its own.
 
 ### Added
 
-- `Broker.Info`, which implements `messaging.History.Info`. It reports the stream's `Created`,
-  in UTC, and its `State.LastSeq` from the server's stream info on each call, so `Created` is the
-  new stream's once the stream is deleted and created again. A deleted stream fails wrapping
+- `Broker.Info`, which implements `messaging.History.Info`. It asks the server for the stream's
+  info on each call and reports its `Created`, in UTC, and its `State.LastSeq`, so `Created` is
+  the new stream's once the stream is deleted and created again. A deleted stream fails wrapping
   `jetstream.ErrStreamNotFound`, and `Info` returns `ErrNotStarted` before `Start`. The broker
   passes the new `Info` conformance case.
-
 - `Broker.Follow` and `Broker.FollowStream` honor `FollowOptions.Created` and
-  `StreamFollowOptions.Created`: a stream deleted, or found with another creation time, at the
-  start or whenever the follow re-creates its consumer, ends the follow with an error wrapping
+  `StreamFollowOptions.Created`. When the follow creates or re-creates its consumer, a deleted
+  stream, or one found with another creation time, ends the follow with an error wrapping
   `messaging.ErrStreamReplaced`, marked `event.Permanent`. The broker passes the new follow cases
   of `messagingtest.RunHistory`, whose `Recreate` the integration suite supplies by deleting the
   stream and creating it again with its configuration.
 
 ### Changed
 
-- `Broker.Follow` and `Broker.FollowStream` end on a deleted or recreated stream instead of
-  retrying the consumer's re-creation without limit, which on a recreated stream went on at the
-  old sequence. Each follow now reads through an ephemeral consumer it manages itself, in memory,
-  acknowledging nothing, in place of nats.go's ordered consumer, so it checks the stream's info
-  each time it creates the consumer. It still re-creates the consumer after the last event yielded
-  when the server loses it, its heartbeats stop, or a delivery is missing, and while the server
-  cannot be reached it retries, at once and then after a wait doubling from one second to ten,
-  until its context ends. A connection closed for good ends the follow with its error.
+- `Broker.Follow` and `Broker.FollowStream` end on a deleted or recreated stream. Before, they
+  retried the consumer's re-creation without limit, and on a recreated stream went on at the old
+  sequence. Each follow now reads through an ephemeral consumer it manages itself, held in memory
+  and acknowledging nothing, in place of nats.go's ordered consumer, so it can check the stream's
+  info each time it creates the consumer. It still re-creates the consumer after the last event
+  yielded when the server loses it, its heartbeats stop, or a delivery is missing. While the
+  server cannot be reached, it retries at once and then after a wait that doubles from one second
+  to ten, until its context ends. A connection closed for good ends the follow with its error.
 - `go.mod` replaces the `go-messaging` requirement with the repository's working tree until the
   next go-messaging release, so the module builds against `messaging.History.Info` and the
   integration suite runs the new conformance case.
