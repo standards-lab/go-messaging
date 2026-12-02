@@ -118,8 +118,9 @@
 //
 // The workers subscribed under one Name share one durable pull consumer on
 // their subject, which the source binds at its first Receive, and binds
-// again as a broker's source does; each pulls one job at a time. A work-queue stream refuses a second consumer whose subject
-// overlaps the first's, so one worker group takes each subject. While the
+// again as a broker's source does; each pulls one job at a time. A
+// work-queue stream refuses a second consumer whose subject overlaps the
+// first's, so one worker group takes each subject. While the
 // handler runs, the source extends the delivery four times per AckWait, and
 // when no extension is answered for AckWait it ends the handler's context,
 // which carries the delivery's end for [messaging.Runtime.Work].
