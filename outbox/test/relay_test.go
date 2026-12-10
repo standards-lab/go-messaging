@@ -317,9 +317,7 @@ func TestDatabaseErrorIsReportedAndMakesTheRelayNotReadyUntilAPassSucceeds(t *te
 		if len(errs) == 0 || !errors.Is(errs[0], broken) {
 			t.Fatalf("reported %v, want the database error first", errs)
 		}
-		for range 10000 {
-			rec.Queue(noRow)
-		}
+		rec.Queue(noRow)
 		time.Sleep(poll)
 		whenIdle(t, "the relay to become ready again", r.Ready)
 		stop()
