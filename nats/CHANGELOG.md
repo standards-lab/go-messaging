@@ -7,6 +7,8 @@ changelog covers this sub-module only; the base module keeps its own.
 
 ## [Unreleased]
 
+## [v0.11.0] - 2026-12-10
+
 ### Added
 
 - `Config` and `QueueConfig` take the connection's credentials: `User` and `Password`, `Token`,
@@ -27,6 +29,8 @@ changelog covers this sub-module only; the base module keeps its own.
   `sqltest.WithTotal` appends both columns, so an importer that reads or scripts a counted page
   changes with this upgrade. The module reads no counted page; its own API is unchanged.
 - The `go-core` requirement is v0.15.0, which adds `event.EncodeJSON` and `event.DecodeJSON`;
+  nothing this module uses changes.
+- The `go-messaging` requirement is v0.11.0, which requires `sqlate` v0.9.0 and `go-core` v0.15.0;
   nothing this module uses changes.
 
 ## [v0.10.1] - 2026-12-02
@@ -269,7 +273,8 @@ changelog covers this sub-module only; the base module keeps its own.
   (`nats:2.15.1-alpine`, JetStream on tmpfs), through `mise run integration:nats`.
 - The module requires `go-messaging` v0.1.0, go-core v0.10.0, and nats.go v1.54.0.
 
-[Unreleased]: https://github.com/standards-lab/go-messaging/compare/nats/v0.10.1...HEAD
+[Unreleased]: https://github.com/standards-lab/go-messaging/compare/nats/v0.11.0...HEAD
+[v0.11.0]: https://github.com/standards-lab/go-messaging/compare/nats/v0.10.1...nats/v0.11.0
 [v0.10.1]: https://github.com/standards-lab/go-messaging/compare/nats/v0.10.0...nats/v0.10.1
 [v0.10.0]: https://github.com/standards-lab/go-messaging/compare/nats/v0.9.0...nats/v0.10.0
 [v0.9.0]: https://github.com/standards-lab/go-messaging/compare/nats/v0.8.0...nats/v0.9.0

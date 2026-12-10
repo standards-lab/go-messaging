@@ -7,14 +7,17 @@ changelog covers this sub-module only; the base module keeps its own.
 
 ## [Unreleased]
 
+## [v0.8.0] - 2026-12-10
+
 ### Changed
 
 - **Breaking:** The module requires `sqlate` v0.9.0 and `sqlate/postgres` v0.10.0, whose counted
   collection page runs a one-row aggregate count beside the page in place of a window and
   reserves `sqlate_row` beside `sqlate_total`, so an importer that reads a counted page changes
   with this upgrade. The outbox and inbox read no counted page; the module's API is unchanged.
-- The `go-messaging` requirement is v0.10.0, which adds `History.Info` and `ErrStreamReplaced`;
-  the outbox and inbox are unchanged.
+- The `go-messaging` requirement is v0.11.0. Its v0.10.0 adds `History.Info` and
+  `ErrStreamReplaced`, and its v0.11.0 requires `sqlate` v0.9.0 and `go-core` v0.15.0; the outbox
+  and inbox are unchanged.
 - The `go-core` requirement is v0.15.0, which adds `event.EncodeJSON` and `event.DecodeJSON`;
   nothing this module uses changes.
 
@@ -128,7 +131,8 @@ changelog covers this sub-module only; the base module keeps its own.
 - The module requires `go-messaging` v0.1.0, `sqlate` and `sqlate/postgres` v0.5.0, and pgx
   v5.11.0, with the `sqlate/sqlint` tool at v0.3.0.
 
-[Unreleased]: https://github.com/standards-lab/go-messaging/compare/postgres/v0.7.0...HEAD
+[Unreleased]: https://github.com/standards-lab/go-messaging/compare/postgres/v0.8.0...HEAD
+[v0.8.0]: https://github.com/standards-lab/go-messaging/compare/postgres/v0.7.0...postgres/v0.8.0
 [v0.7.0]: https://github.com/standards-lab/go-messaging/compare/postgres/v0.6.0...postgres/v0.7.0
 [v0.6.0]: https://github.com/standards-lab/go-messaging/compare/postgres/v0.5.0...postgres/v0.6.0
 [v0.5.0]: https://github.com/standards-lab/go-messaging/compare/postgres/v0.4.0...postgres/v0.5.0
