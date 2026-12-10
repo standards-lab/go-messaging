@@ -1,9 +1,11 @@
 package nats_test
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -238,5 +240,106 @@ func TestStartNamesDefaultPort(t *testing.T) {
 	err = b.Start(ctx)
 	if want := "nats: connect nats://127.0.0.1:4222: context canceled"; err == nil || err.Error() != want {
 		t.Errorf("Start = %v, want %q", err, want)
+	}
+}
+
+type connectInfo struct {
+	User  string `json:"user"`
+	Pass  string `json:"pass"`
+	Token string `json:"auth_token"`
+	JWT   string `json:"jwt"`
+	Sig   string `json:"sig"`
+}
+
+func sentConnect(t *testing.T, start func(url string) error) connectInfo {
+	t.Helper()
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lis.Close() })
+	sent := make(chan connectInfo, 1)
+	go func() {
+		c, err := lis.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = c.Close() }()
+		if _, err := fmt.Fprintf(c, "INFO {\"server_id\":\"fake\",\"max_payload\":1048576,\"nonce\":\"n0nce\"}\r\n"); err != nil {
+			return
+		}
+		line, err := bufio.NewReader(c).ReadString('\n')
+		if err != nil {
+			return
+		}
+		var info connectInfo
+		if payload, ok := strings.CutPrefix(line, "CONNECT "); ok && json.Unmarshal([]byte(payload), &info) == nil {
+			sent <- info
+		}
+	}()
+	if err := start(lis.Addr().String()); err == nil {
+		t.Fatal("Start succeeded against a server that closes after CONNECT")
+	}
+	select {
+	case info := <-sent:
+		return info
+	default:
+		t.Fatal("the client sent no CONNECT")
+		return connectInfo{}
+	}
+}
+
+func TestStartSendsCredentials(t *testing.T) {
+	for name, tc := range map[string]struct {
+		creds
+		userinfo string
+		check    func(connectInfo) bool
+	}{
+		"user and password": {creds: creds{user: "alice", password: "hunter2"}, check: func(c connectInfo) bool {
+			return c.User == "alice" && c.Pass == "hunter2" && c.Token == "" && c.JWT == ""
+		}},
+		"token": {creds: creds{token: "s3cret"}, check: func(c connectInfo) bool {
+			return c.Token == "s3cret" && c.User == "" && c.JWT == ""
+		}},
+		"creds file": {creds: creds{credsFile: "testdata/user.creds"}, check: func(c connectInfo) bool {
+			return c.JWT == "eyJ0eXAiOiJKV1QifQ.e30.user-jwt" && c.Sig != "" && c.User == "" && c.Token == ""
+		}},
+		"URL's user over User": {creds: creds{user: "alice", password: "hunter2"}, userinfo: "bob:pw@", check: func(c connectInfo) bool {
+			return c.User == "bob" && c.Pass == "pw"
+		}},
+		"URL's token over Token": {creds: creds{token: "s3cret"}, userinfo: "url-token@", check: func(c connectInfo) bool {
+			return c.Token == "url-token"
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for what, start := range map[string]func(url string) error{
+				"Broker.Start": func(url string) error {
+					cfg := brokerConfig(tc.creds)
+					cfg.URL = "nats://" + tc.userinfo + url
+					b, err := nats.New(cfg)
+					if err != nil {
+						t.Fatal(err)
+					}
+					ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+					defer cancel()
+					return b.Start(ctx)
+				},
+				"Queue.Start": func(url string) error {
+					cfg := queueConfig(tc.creds)
+					cfg.URL = "nats://" + tc.userinfo + url
+					q, err := nats.NewQueue(cfg)
+					if err != nil {
+						t.Fatal(err)
+					}
+					ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+					defer cancel()
+					return q.Start(ctx)
+				},
+			} {
+				if got := sentConnect(t, start); !tc.check(got) {
+					t.Errorf("%s sent CONNECT %+v", what, got)
+				}
+			}
+		})
 	}
 }
