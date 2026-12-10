@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
 	"github.com/standards-lab/go-core/event"
@@ -103,44 +104,49 @@ func (w *worked) deadOf(id string) []messaging.DeadLetter {
 var dead = messaging.Worker{Name: "dead", Subject: "jobs.dead", MaxDeliver: 1, DeadLetter: "jobs.dead.dead"}
 
 func TestQueueLostExtensionEndsHandler(t *testing.T) {
-	q, c := memory.NewQueueOnClock()
-	started := make(chan context.Context, 1)
-	var ran, dl worked
-	memorytest.Receive(t, q, memorytest.Jobs, func(ctx context.Context, e event.Event) error {
-		ran.add(ctx, e)
-		if e.ID == "x" {
-			started <- ctx
-			<-ctx.Done()
+	synctest.Test(t, func(t *testing.T) {
+		q, c := memory.NewQueueOnClock()
+		started := make(chan context.Context, 1)
+		var ran, dl worked
+		memorytest.Receive(t, q, memorytest.Jobs, func(ctx context.Context, e event.Event) error {
+			ran.add(ctx, e)
+			if e.ID == "x" {
+				started <- ctx
+				<-ctx.Done()
+			}
+			return nil
+		})
+		memorytest.Receive(t, q, dead, func(ctx context.Context, e event.Event) error {
+			dl.add(ctx, e)
+			return nil
+		})
+		if err := q.Enqueue(context.Background(), event.Event{ID: "x", Source: "/t", Type: "t"}); err != nil {
+			t.Fatal(err)
 		}
-		return nil
+		var hctx context.Context
+		select {
+		case hctx = <-started:
+		case <-time.After(memorytest.Failsafe):
+			t.Fatal("timed out waiting for the handler")
+		}
+		q.LoseExtension()
+		c.Advance(memorytest.Jobs.AckWait)
+		select {
+		case <-hctx.Done():
+		case <-time.After(memorytest.Failsafe):
+			t.Fatal("the handler's context did not end AckWait after its extension was lost")
+		}
+		synctest.Wait()
+		if dl.count("x") == 0 {
+			t.Fatal("the lost extension was not dead-lettered")
+		}
+		if got, want := dl.deadOf("x")[0], (messaging.DeadLetter{Attempts: 1}); got != want {
+			t.Errorf("DeadLetterOf = %+v, want %+v: the final attempt's outcome was lost", got, want)
+		}
+		if n := ran.count("x"); n != 1 {
+			t.Errorf("the handler ran %d times, want once: the redelivery past the final attempt dead-letters", n)
+		}
 	})
-	memorytest.Receive(t, q, dead, func(ctx context.Context, e event.Event) error {
-		dl.add(ctx, e)
-		return nil
-	})
-	if err := q.Enqueue(context.Background(), event.Event{ID: "x", Source: "/t", Type: "t"}); err != nil {
-		t.Fatal(err)
-	}
-	var hctx context.Context
-	select {
-	case hctx = <-started:
-	case <-time.After(memorytest.Failsafe):
-		t.Fatal("timed out waiting for the handler")
-	}
-	q.LoseExtension()
-	c.Advance(memorytest.Jobs.AckWait)
-	select {
-	case <-hctx.Done():
-	case <-time.After(memorytest.Failsafe):
-		t.Fatal("the handler's context did not end AckWait after its extension was lost")
-	}
-	memorytest.WaitFor(t, func() bool { return dl.count("x") > 0 }, "the dead letter")
-	if got, want := dl.deadOf("x")[0], (messaging.DeadLetter{Attempts: 1}); got != want {
-		t.Errorf("DeadLetterOf = %+v, want %+v: the final attempt's outcome was lost", got, want)
-	}
-	if n := ran.count("x"); n != 1 {
-		t.Errorf("the handler ran %d times, want once: the redelivery past the final attempt dead-letters", n)
-	}
 }
 
 func TestWorkLostExtensionEndsHandler(t *testing.T) {

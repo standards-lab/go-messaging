@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/standards-lab/go-core/event"
@@ -105,52 +106,51 @@ func TestRecreateStartsAnEmptyLog(t *testing.T) {
 }
 
 func TestLateOutcomeIgnored(t *testing.T) {
-	b := memory.New()
-	sub := messaging.Subscription{Name: "late", AckWait: 50 * time.Millisecond}
-	var calls atomic.Int32
-	release := make(chan struct{})
-	var wg sync.WaitGroup
-	handler := func(ctx context.Context, _ event.Event) error {
-		if calls.Add(1) == 1 {
-			<-release
-			return errors.New("late failure")
+	synctest.Test(t, func(t *testing.T) {
+		b := memory.New()
+		sub := messaging.Subscription{Name: "late", AckWait: 50 * time.Millisecond}
+		var calls atomic.Int32
+		release := make(chan struct{})
+		handler := func(ctx context.Context, _ event.Event) error {
+			if calls.Add(1) == 1 {
+				<-release
+				return errors.New("late failure")
+			}
+			return nil
 		}
-		return nil
-	}
-	var rs []*reactor.Reactor[event.Event]
-	for range 2 {
-		src, err := b.Subscribe(sub, nil)
-		if err != nil {
+		for range 2 {
+			src, err := b.Subscribe(sub, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := reactor.New(src, handler, reactor.Options{})
+			if err := r.Start(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				if err := r.Shutdown(ctx); err != nil {
+					t.Errorf("Shutdown: %v", err)
+				}
+			})
+		}
+		var released sync.Once
+		t.Cleanup(func() { released.Do(func() { close(release) }) })
+		if err := b.Publish(context.Background(), event.Event{ID: "x", Source: "/t", Type: "t"}); err != nil {
 			t.Fatal(err)
 		}
-		r := reactor.New(src, handler, reactor.Options{})
-		if err := r.Start(context.Background()); err != nil {
-			t.Fatal(err)
+		time.Sleep(sub.AckWait)
+		synctest.Wait()
+		if n := calls.Load(); n != 2 {
+			t.Fatalf("handled %d times by AckWait, want 2: the overrun delivery is redelivered", n)
 		}
-		rs = append(rs, r)
-	}
-	wg.Go(func() {
-		deadline := time.Now().Add(2 * time.Second)
-		for calls.Load() < 2 && time.Now().Before(deadline) {
-			time.Sleep(time.Millisecond)
+		released.Do(func() { close(release) })
+		synctest.Wait()
+		if n := calls.Load(); n != 2 {
+			t.Errorf("handled %d times, want 2: the late failure must be ignored", n)
 		}
-		close(release)
 	})
-	if err := b.Publish(context.Background(), event.Event{ID: "x", Source: "/t", Type: "t"}); err != nil {
-		t.Fatal(err)
-	}
-	wg.Wait()
-	time.Sleep(200 * time.Millisecond)
-	if n := calls.Load(); n != 2 {
-		t.Errorf("handled %d times, want 2: the late failure must be ignored", n)
-	}
-	for _, r := range rs {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		if err := r.Shutdown(ctx); err != nil {
-			t.Errorf("Shutdown: %v", err)
-		}
-		cancel()
-	}
 }
 
 func TestBindingComparesMeaning(t *testing.T) {

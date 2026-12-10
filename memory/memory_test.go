@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/standards-lab/go-core/event"
@@ -128,62 +129,66 @@ func TestFollowStopsAtUndecodable(t *testing.T) {
 type ctxKey struct{}
 
 func TestUndecodableReportedAndTerminated(t *testing.T) {
-	b := memory.New()
-	type reported struct {
-		ctx context.Context
-		err error
-	}
-	reports := make(chan reported, 4)
-	src, err := b.Subscribe(messaging.Subscription{Name: "corrupt", RetryDelay: time.Millisecond}, func(ctx context.Context, err error) {
-		reports <- reported{ctx, err}
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var mu sync.Mutex
-	var handled []string
-	got := make(chan struct{})
-	r := reactor.New(src, func(_ context.Context, e event.Event) error {
-		mu.Lock()
-		handled = append(handled, e.ID)
-		mu.Unlock()
-		close(got)
-		return nil
-	}, reactor.Options{})
-	if err := r.Start(context.WithValue(context.Background(), ctxKey{}, "receive")); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { shutdown(t, r) })
+	synctest.Test(t, func(t *testing.T) {
+		b := memory.New()
+		type reported struct {
+			ctx context.Context
+			err error
+		}
+		reports := make(chan reported, 4)
+		sub := messaging.Subscription{Name: "corrupt", RetryDelay: time.Millisecond}
+		src, err := b.Subscribe(sub, func(ctx context.Context, err error) {
+			reports <- reported{ctx, err}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var mu sync.Mutex
+		var handled []string
+		got := make(chan struct{})
+		r := reactor.New(src, func(_ context.Context, e event.Event) error {
+			mu.Lock()
+			handled = append(handled, e.ID)
+			mu.Unlock()
+			close(got)
+			return nil
+		}, reactor.Options{})
+		if err := r.Start(context.WithValue(context.Background(), ctxKey{}, "receive")); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { shutdown(t, r) })
 
-	b.AppendRaw("t", event.Header{}, []byte("not an event"))
-	if err := b.Publish(context.Background(), event.Event{ID: "after", Source: "/t", Type: "t"}); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-got:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for the event after the corrupt one")
-	}
-	select {
-	case rep := <-reports:
-		if rep.err == nil {
-			t.Error("reported a nil error")
+		b.AppendRaw("t", event.Header{}, []byte("not an event"))
+		if err := b.Publish(context.Background(), event.Event{ID: "after", Source: "/t", Type: "t"}); err != nil {
+			t.Fatal(err)
 		}
-		if v, _ := rep.ctx.Value(ctxKey{}).(string); v != "receive" {
-			t.Error("the report's context is not the one the source receives under")
+		select {
+		case <-got:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for the event after the corrupt one")
 		}
-	default:
-		t.Fatal("the undecodable message was not reported")
-	}
-	time.Sleep(100 * time.Millisecond)
-	if n := len(reports); n != 0 {
-		t.Errorf("reported %d more times, want once: the message must be terminated", n)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if want := []string{"after"}; len(handled) != 1 || handled[0] != want[0] {
-		t.Errorf("handled %v, want %v", handled, want)
-	}
+		select {
+		case rep := <-reports:
+			if rep.err == nil {
+				t.Error("reported a nil error")
+			}
+			if v, _ := rep.ctx.Value(ctxKey{}).(string); v != "receive" {
+				t.Error("the report's context is not the one the source receives under")
+			}
+		default:
+			t.Fatal("the undecodable message was not reported")
+		}
+		time.Sleep(sub.RetryDelay)
+		synctest.Wait()
+		if n := len(reports); n != 0 {
+			t.Errorf("reported %d more times, want once: the message must be terminated", n)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if want := []string{"after"}; len(handled) != 1 || handled[0] != want[0] {
+			t.Errorf("handled %v, want %v", handled, want)
+		}
+	})
 }
 
 func TestNilReportDiscards(t *testing.T) {

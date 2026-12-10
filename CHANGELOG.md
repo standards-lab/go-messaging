@@ -18,6 +18,10 @@ only; the `postgres` and `nats` sub-modules keep their own.
 - `mise run currency` and `mise run upgrade` run the shared `scripts/currency.sh`, the script
   sqlate's, go-core's, and go-storage's run. It reports each module's go directive, its
   toolchain line, and its direct and Go tool requirements, not every indirect requirement.
+- The unit tests show that nothing else happens by checking inside a `testing/synctest` bubble
+  once it is idle, not after a fixed sleep or a sleep-based poll: the `memory` broker's and
+  queue's tests, the relay's tests, and the runtime's gate, consumer, worker, and relay tests.
+  No exported API changes.
 
 ## [v0.10.0] - 2026-12-02
 
