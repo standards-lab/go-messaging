@@ -91,7 +91,8 @@ func (cfg *QueueConfig) Merge(src *QueueConfig) {
 // Finalize defaults URL to [DefaultURL], reads the block's environment
 // overrides when a prefix is given (<PREFIX>_NATS_QUEUE_URL, …_NAME,
 // …_USER, …_PASSWORD, …_TOKEN, …_CREDS_FILE, …_STREAM, …_SUBJECT,
-// …_DEAD_LETTER, …_OWNER, and …_MAX_AGE), and validates the result. …_OWNER is parsed as [strconv.ParseBool] parses it.
+// …_DEAD_LETTER, …_OWNER, and …_MAX_AGE), and validates the result.
+// …_OWNER is parsed as [strconv.ParseBool] parses it.
 func (cfg *QueueConfig) Finalize(envPrefix string) error {
 	if cfg.URL == "" {
 		cfg.URL = DefaultURL
