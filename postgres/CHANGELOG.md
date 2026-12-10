@@ -7,6 +7,17 @@ changelog covers this sub-module only; the base module keeps its own.
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** The module requires `sqlate` v0.9.0 and `sqlate/postgres` v0.10.0, whose counted
+  collection page runs a one-row aggregate count beside the page in place of a window and
+  reserves `sqlate_row` beside `sqlate_total`, so an importer that reads a counted page changes
+  with this upgrade. The outbox and inbox read no counted page; the module's API is unchanged.
+- The `go-messaging` requirement is v0.10.0, which adds `History.Info` and `ErrStreamReplaced`;
+  the outbox and inbox are unchanged.
+- The `go-core` requirement is v0.15.0, which adds `event.EncodeJSON` and `event.DecodeJSON`;
+  nothing this module uses changes.
+
 ## [v0.7.0] - 2026-11-29
 
 ### Changed
