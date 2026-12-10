@@ -1,4 +1,4 @@
-# go-messaging's test-only harness: PostgreSQL for the postgres module's
+# go-messaging's test-only stack: PostgreSQL for the postgres module's
 # integration suite and NATS with JetStream for the nats module's.
 # See docs/internals.md
 name: go-messaging

@@ -82,8 +82,12 @@ mise run currency              # report tools, Go, requirements, action pins, im
 mise run upgrade               # move every trailing pin but a held one to its latest
 mise run fmt                   # format all Go source
 mise run tidy                  # run go mod tidy in every module
-mise run up                    # start every compose service and wait until each is healthy
-mise run down                  # stop them, discarding their data
+mise run db:up                 # start the compose PostgreSQL and wait until it is healthy
+mise run db:down               # stop it, discarding its data
+mise run nats:up               # start the compose NATS and wait until it is healthy
+mise run nats:down             # stop it, discarding its data
+mise run stack:up              # start the compose stack, both services, and wait until each is healthy
+mise run stack:down            # stop the stack, discarding its data
 ```
 
 `mise run check` runs the step scripts in `scripts/check/`: `go.sh`, the Go gates in each module
@@ -95,10 +99,11 @@ profile, `mise.agent.toml`, which adds the tasks in `.agent/mise-tasks/`: `check
 
 `compose.yml` runs PostgreSQL on port 5435 and NATS with JetStream on port 4225, clear of the other
 repositories' development ports. `POSTGRES_PORT` and `NATS_PORT` move them, and `MESSAGING_DSN` and
-`MESSAGING_NATS_URL` in `mise.toml` follow. Each integration task starts only its own service and
-stops it whatever the result. Both services keep their data in tmpfs; the postgres suite gives each
-test its own database, and the nats suite its own stream. CI runs the check on every pull request
-and push to main, and both integration suites on push to main and on manual dispatch.
+`MESSAGING_NATS_URL` in `mise.toml` follow. Each integration task starts only its own service,
+through `db:up` or `nats:up`, and stops it whatever the result. Both services keep their data in
+tmpfs; the postgres suite gives each test its own database, and the nats suite its own stream. CI
+runs the check on every pull request and push to main, and both integration suites on push to main
+and on manual dispatch.
 
 [`docs/internals.md`](docs/internals.md) holds the reasoning behind the unexported machinery of
 each package, for a contributor changing it.

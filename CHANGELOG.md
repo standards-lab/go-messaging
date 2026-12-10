@@ -22,6 +22,8 @@ only; the `postgres` and `nats` sub-modules keep their own.
   once it is idle, not after a fixed sleep or a sleep-based poll: the `memory` broker's and
   queue's tests, the relay's tests, and the runtime's gate, consumer, worker, and relay tests.
   No exported API changes.
+- `mise run up` and `mise run down` are now `mise run stack:up` and `mise run stack:down`, and
+  `mise run db:up`, `db:down`, `nats:up`, and `nats:down` start and stop one service.
 
 ## [v0.10.0] - 2026-12-02
 

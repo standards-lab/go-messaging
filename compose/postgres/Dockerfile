@@ -1,4 +1,4 @@
-# The harness's PostgreSQL, for the postgres module's integration suite.
+# The stack's PostgreSQL, for the postgres module's integration suite.
 # See docs/internals.md
 FROM postgres:19.0-alpine
 

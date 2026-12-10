@@ -279,11 +279,13 @@ statements are named for their operation, keep the delimiter out of comments and
 no native form in a standard-tier file; a native file is exempt by its tier and carries its port
 note. The migrations have no native-forms check: the DDL is PostgreSQL's, the only engine's.
 
-### The compose harness
+### The compose stack
 
-`compose.yml` is test-only. Each service builds from `compose/<service>/Dockerfile`, which pins
-its image on its FROM line, its one pin, and carries its configuration and health check. Each
-keeps its data in tmpfs, so every start begins empty.
+`compose.yml` is a test-only stack, started and stopped by `db:up` and `db:down` for PostgreSQL,
+`nats:up` and `nats:down` for NATS, and `stack:up` and `stack:down` for both. Each service builds
+from `compose/<service>/Dockerfile`, which pins its image on its FROM line, its one pin, and
+carries its configuration and health check. Each keeps its data in tmpfs, so every start begins
+empty.
 
 PostgreSQL is the server the integration suite connects to through `MESSAGING_DSN`, creating and
 dropping a database per test. Its user, password, and database are the development values
