@@ -63,7 +63,7 @@ func (q *Queue) Start(ctx context.Context) (err error) {
 	if q.cfg.owner() {
 		ready = q.provision
 	}
-	c, err := connect(ctx, q.cfg.URL, q.cfg.Name, ready)
+	c, err := connect(ctx, q.cfg.URL, q.cfg.Name, q.cfg.credentials(), ready)
 	if err != nil {
 		return err
 	}

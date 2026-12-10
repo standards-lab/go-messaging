@@ -83,6 +83,17 @@ non-owner that sets either fails validation, naming the field. In JSON:
 {"nats": {"url": "nats://nats:4222", "stream": "billing", "prefix": "billing"}}
 ```
 
+The connection authenticates with at most one of three forms: `user` and `password`, `token`, or
+`creds_file`, the path of a credentials file holding a user JWT and its NKey seed. The password
+and the token come from the secrets layer, never a committed file, so a service sets them through
+the environment overrides `BILLING_NATS_USER`, `…_PASSWORD`, `…_TOKEN`, and `…_CREDS_FILE`.
+Validation refuses two forms at once, a password without a user, and a user without a password,
+before `Start` dials. A URL may still carry credentials, `nats://user:pass@host` or
+`nats://token@host`, and they take precedence over `user`, `password`, and `token`. A failed
+`Start` names each server of the URL, which may list several separated by commas, as
+`scheme://host:port`, and never prints a URL's userinfo; validation refuses a URL with a server
+that does not parse, without echoing it.
+
 The broker is a lifecycle node of the graph, started before every reactor on it; a call that
 reaches it before `Start` fails with `nats.ErrNotStarted`. `broker.Conn()` is the native
 connection, for request and reply in the composition root.
@@ -625,8 +636,9 @@ process. Both providers pass `messagingtest.RunQueue`.
 The `nats` sub-module's `Queue` keeps its jobs on a JetStream stream of its own with work-queue
 retention, so an acknowledged job leaves the stream. Its `QueueConfig` is the service's queue
 block, finalized as the broker's `Config` is, its environment overrides
-`<PREFIX>_NATS_QUEUE_URL`, `…_NAME`, `…_STREAM`, `…_SUBJECT`, `…_DEAD_LETTER`, `…_OWNER`, and
-`…_MAX_AGE`:
+`<PREFIX>_NATS_QUEUE_URL`, `…_NAME`, `…_USER`, `…_PASSWORD`, `…_TOKEN`, `…_CREDS_FILE`,
+`…_STREAM`, `…_SUBJECT`, `…_DEAD_LETTER`, `…_OWNER`, and `…_MAX_AGE`. It takes the broker's
+credentials, under the same rules:
 
 ```go
 owner := true // the one service that owns the queue's stream

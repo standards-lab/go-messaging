@@ -7,6 +7,19 @@ changelog covers this sub-module only; the base module keeps its own.
 
 ## [Unreleased]
 
+### Added
+
+- `Config` and `QueueConfig` take the connection's credentials: `User` and `Password`, `Token`,
+  or `CredsFile`, a credentials file's path, with the environment overrides `<PREFIX>_NATS_USER`,
+  `…_PASSWORD`, `…_TOKEN`, and `…_CREDS_FILE` (`<PREFIX>_NATS_QUEUE_…` for a queue). `Validate`
+  refuses two forms at once, a password without a user, a user without a password, and a URL
+  with a server that does not parse.
+
+### Security
+
+- A failed `Broker.Start` or `Queue.Start` names each server as `scheme://host:port`. Before, the
+  error printed the configured URL whole, with any user, password, or token it carried.
+
 ### Changed
 
 - **Breaking:** The `sqlate` requirement is v0.9.0. Its `TotalExact` counts with a one-row

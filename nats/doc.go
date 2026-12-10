@@ -38,6 +38,17 @@
 // [ErrNotStarted], which the coordinator's stage order prevents, and a
 // second Start fails with [ErrStarted].
 //
+// # Credentials
+//
+// [Config] and [QueueConfig] authenticate the connection with at most one of
+// a user and password, a token, or a credentials file, each with its
+// environment override; Validate refuses two at once, a password without a
+// user, and a user without a password. The password and the token come from
+// the secrets layer, never a committed file. Credentials a URL carries
+// still connect, and take precedence over the user, password, and token. A
+// failed Start names each of the URL's servers as scheme://host:port, never
+// with its userinfo.
+//
 // # Stream ownership
 //
 // Config is also a service's nats configuration block. Its JSON form,

@@ -28,6 +28,21 @@ type Config struct {
 	URL string `json:"url"`
 	// Name is the connection's name, which the server reports; optional.
 	Name string `json:"name"`
+	// User and Password authenticate the connection with a user and
+	// password. Password comes from the secrets layer, never a committed
+	// file.
+	User     string `json:"user"`
+	Password string `json:"password"`
+	// Token authenticates the connection with a token. It comes from the
+	// secrets layer, never a committed file.
+	Token string `json:"token"`
+	// CredsFile is the path of a credentials file, holding a user JWT and
+	// its NKey seed, that authenticates the connection.
+	//
+	// The connection authenticates with at most one of User and Password,
+	// Token, and CredsFile. A user and password, or a token, that URL
+	// carries takes precedence over User, Password, and Token.
+	CredsFile string `json:"creds_file"`
 	// Stream is the stream's name: a token, as a subscription's Name is.
 	Stream string `json:"stream"`
 	// Prefix is the namespace of the broker's event types, one or more
@@ -62,6 +77,18 @@ func (cfg *Config) Merge(src *Config) {
 	if src.Name != "" {
 		cfg.Name = src.Name
 	}
+	if src.User != "" {
+		cfg.User = src.User
+	}
+	if src.Password != "" {
+		cfg.Password = src.Password
+	}
+	if src.Token != "" {
+		cfg.Token = src.Token
+	}
+	if src.CredsFile != "" {
+		cfg.CredsFile = src.CredsFile
+	}
 	if src.Stream != "" {
 		cfg.Stream = src.Stream
 	}
@@ -80,18 +107,23 @@ func (cfg *Config) Merge(src *Config) {
 }
 
 // Finalize defaults URL to [DefaultURL], reads the block's environment
-// overrides when a prefix is given (<PREFIX>_NATS_URL, …_NAME, …_STREAM,
-// …_PREFIX, …_OWNER, …_DUPLICATES, and …_MAX_AGE), and validates the result.
+// overrides when a prefix is given (<PREFIX>_NATS_URL, …_NAME, …_USER,
+// …_PASSWORD, …_TOKEN, …_CREDS_FILE, …_STREAM, …_PREFIX, …_OWNER,
+// …_DUPLICATES, and …_MAX_AGE), and validates the result.
 // …_OWNER is parsed as [strconv.ParseBool] parses it.
 func (cfg *Config) Finalize(envPrefix string) error {
 	if cfg.URL == "" {
 		cfg.URL = DefaultURL
 	}
 	for key, dst := range map[string]*string{
-		"url":    &cfg.URL,
-		"name":   &cfg.Name,
-		"stream": &cfg.Stream,
-		"prefix": &cfg.Prefix,
+		"url":        &cfg.URL,
+		"name":       &cfg.Name,
+		"user":       &cfg.User,
+		"password":   &cfg.Password,
+		"token":      &cfg.Token,
+		"creds_file": &cfg.CredsFile,
+		"stream":     &cfg.Stream,
+		"prefix":     &cfg.Prefix,
 	} {
 		if v := os.Getenv(envName(envPrefix, key)); v != "" {
 			*dst = v
@@ -118,12 +150,17 @@ func envName(prefix, key string) string {
 
 // Validate reports every way cfg is unusable. A non-owner that sets
 // Duplicates or MaxAge is unusable: it would configure a stream it does not
-// provision.
+// provision. So is a URL with a server that does not parse, a Password
+// without a User or a User without a Password, and more than one of User
+// and Password, Token, and CredsFile.
 func (cfg Config) Validate() error {
 	var errs []error
 	if cfg.URL == "" {
 		errs = append(errs, errors.New("url is required"))
+	} else if err := checkURL(cfg.URL); err != nil {
+		errs = append(errs, err)
 	}
+	errs = append(errs, cfg.credentials().check()...)
 	if err := messaging.CheckName(cfg.Stream); err != nil {
 		errs = append(errs, fmt.Errorf("stream: %w", err))
 	}
@@ -152,6 +189,10 @@ func (cfg Config) Validate() error {
 		return fmt.Errorf("nats: config: %w", errors.Join(errs...))
 	}
 	return nil
+}
+
+func (cfg Config) credentials() credentials {
+	return credentials{user: cfg.User, password: cfg.Password, token: cfg.Token, credsFile: cfg.CredsFile}
 }
 
 func (cfg Config) owner() bool {
