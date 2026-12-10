@@ -66,12 +66,12 @@ store ──take──▶ claimed ──settle(nil)──▶ gone
 
 ## nats: the stream and its consumers
 
-- **Connect errors.** A failed connect names the URL's servers, split on commas as nats.go splits
-  them, each parsed as nats.go parses it, with `nats://` before a server that names no scheme,
-  and rendered as `scheme://host:port`, the port defaulted as nats.go defaults it. The rendering
-  drops the userinfo, which `url.URL.Redacted` would not do for a token, carried as the username.
-  A server that does not parse renders as a placeholder, never raw; validation refuses such a URL
-  first, since nats.go's own parse error would echo it.
+- **Connect errors.** A failed connect names the URL's servers. The provider splits the URL on
+  commas and parses each server as nats.go does, putting `nats://` before a server that names no
+  scheme, then renders it as `scheme://host:port`, defaulting the port as nats.go does. The
+  rendering drops the userinfo; `url.URL.Redacted` would keep a token, which the URL carries as
+  the username. A server that does not parse renders as a placeholder, never raw. Validation
+  refuses such a URL first, because nats.go's own parse error would echo it.
 - **Capture.** A non-owner binds the stream and checks that its subjects capture every subject
   under Prefix, that is, every subject `Prefix.>` matches. Under NATS's wildcard rules `*` matches
   one token and a final `>` one or more. A stream subject captures when, token by token, each of

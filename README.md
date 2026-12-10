@@ -49,15 +49,14 @@ its provider's.
   `InboxRetention`, that delete aged published and handled rows a budget at a time.
 - `nats` (sub-module) is the NATS JetStream provider. Its `Broker` runs on one stream, with a
   `Config` block that holds the stream's owner switch and the connection's credentials (a user
-  and password, a token, or a credentials file), and its sources bind durable pull
-  consumers. The `Broker` is also a `Journal`, which reads a subject through an ordered consumer
-  and follows it through an ephemeral one, and a `History`, which scans the stream through an
-  ordered consumer and follows it through an ephemeral one, gets an event by its sequence, and
-  reports the stream's `StreamInfo` from the server. Its `Queue` runs on a stream of its own with
-  work-queue retention, configured by its `QueueConfig` block, which takes the same credentials. A
-  failed connect names each server as `scheme://host:port`, without a URL's userinfo. Its
-  `natstest` package gives each
-  test its own stream.
+  and password, a token, or a credentials file), and its sources bind durable pull consumers.
+  The `Broker` is also a `Journal`, which reads a subject through an ordered consumer and follows
+  it through an ephemeral one, and a `History`, which scans the stream through an ordered
+  consumer and follows it through an ephemeral one, gets an event by its sequence, and reports
+  the stream's `StreamInfo` from the server. Its `Queue` runs on a stream of its own with
+  work-queue retention, configured by its `QueueConfig` block, which takes the same credentials.
+  A failed connect names each server as `scheme://host:port`, without a URL's userinfo. Its
+  `natstest` package gives each test its own stream.
 
 The package documentation, `go doc github.com/standards-lab/go-messaging/...`, is the reference
 for each exported name; each package's `doc.go` inventories its exports.
@@ -78,8 +77,8 @@ mise run check                 # build, vet, format, fix, tidy, test, and lint e
 mise run integration:postgres  # the postgres module's integration suite against a fresh compose PostgreSQL
 mise run integration:nats      # the nats module's integration suite against a fresh compose NATS
 mise run integration           # both suites, each against its own fresh service
-mise run currency              # report tools, Go, requirements, action pins, image tags, and Dockerfile pins behind their latest, a held one with its reason; writes nothing
-mise run upgrade               # move every trailing pin but a held one to its latest
+mise run currency              # report tools, Go, any toolchain line, direct and tool requirements, action pins, image tags, and Dockerfile pins behind their latest, a held one with its reason; writes nothing
+mise run upgrade               # move every trailing pin but a held one to its latest, removing any toolchain line
 mise run fmt                   # format all Go source
 mise run tidy                  # run go mod tidy in every module
 mise run db:up                 # start the compose PostgreSQL and wait until it is healthy

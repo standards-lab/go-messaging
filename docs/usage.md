@@ -90,8 +90,8 @@ the environment overrides `BILLING_NATS_USER`, `…_PASSWORD`, `…_TOKEN`, and 
 Validation refuses two forms at once, a password without a user, and a user without a password,
 before `Start` dials. A URL may still carry credentials, `nats://user:pass@host` or
 `nats://token@host`, and they take precedence over `user`, `password`, and `token`. A failed
-`Start` names each server of the URL, which may list several separated by commas, as
-`scheme://host:port`, and never prints a URL's userinfo; validation refuses a URL with a server
+`Start` names each of the URL's servers, which may be several separated by commas, as
+`scheme://host:port`, and never prints a URL's userinfo. Validation refuses a URL with a server
 that does not parse, without echoing it.
 
 The broker is a lifecycle node of the graph, started before every reactor on it; a call that
