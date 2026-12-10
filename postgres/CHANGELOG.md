@@ -7,6 +7,10 @@ changelog covers this sub-module only; the base module keeps its own.
 
 ## [Unreleased]
 
+### Changed
+
+- The `sqlate/sqlint` tool is v0.5.1, whose findings are unchanged.
+
 ## [v0.8.0] - 2026-12-10
 
 ### Changed
