@@ -7,6 +7,26 @@ only; the `postgres` and `nats` sub-modules keep their own.
 
 ## [Unreleased]
 
+## [v0.11.0] - 2026-12-10
+
+### Changed
+
+- **Breaking:** The `sqlate` requirement is v0.9.0. Its `TotalExact` counts with a one-row
+  `COUNT(*)` beside the page and reserves `sqlate_row` beside `sqlate_total`, and
+  `sqltest.WithTotal` appends both columns, so an importer that reads or scripts a counted page
+  changes with this upgrade. The module reads no counted page; its own API is unchanged.
+- The `go-core` requirement is v0.15.0, which adds `event.EncodeJSON` and `event.DecodeJSON`;
+  nothing this module uses changes.
+- `mise run currency` and `mise run upgrade` run the shared `scripts/currency.sh`, the script
+  sqlate's, go-core's, and go-storage's run. It reports each module's go directive, its
+  toolchain line, and its direct and Go tool requirements, not every indirect requirement.
+- The unit tests show that nothing else happens by checking inside a `testing/synctest` bubble
+  once it is idle, not after a fixed sleep or a sleep-based poll: the `memory` broker's and
+  queue's tests, the relay's tests, and the runtime's gate, consumer, worker, and relay tests.
+  No exported API changes.
+- `mise run up` and `mise run down` are now `mise run stack:up` and `mise run stack:down`, and
+  `mise run db:up`, `db:down`, `nats:up`, and `nats:down` start and stop one service.
+
 ## [v0.10.0] - 2026-12-02
 
 ### Added
@@ -362,7 +382,8 @@ v0.7.0, which make the same change to their own constructors and transactions.
 - The base module depends on the standard library, go-core, and sqlate and sqlate/query, which
   depguard enforces.
 
-[Unreleased]: https://github.com/standards-lab/go-messaging/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/standards-lab/go-messaging/compare/v0.11.0...HEAD
+[v0.11.0]: https://github.com/standards-lab/go-messaging/compare/v0.10.0...v0.11.0
 [v0.10.0]: https://github.com/standards-lab/go-messaging/compare/v0.9.0...v0.10.0
 [v0.9.0]: https://github.com/standards-lab/go-messaging/compare/v0.8.0...v0.9.0
 [v0.8.0]: https://github.com/standards-lab/go-messaging/compare/v0.7.0...v0.8.0

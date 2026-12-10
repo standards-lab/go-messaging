@@ -89,7 +89,7 @@ func (b *Broker) Start(ctx context.Context) (err error) {
 	if b.cfg.owner() {
 		ready = b.provision
 	}
-	c, err := connect(ctx, b.cfg.URL, b.cfg.Name, ready)
+	c, err := connect(ctx, b.cfg.URL, b.cfg.Name, b.cfg.credentials(), ready)
 	if err != nil {
 		return err
 	}
@@ -97,17 +97,18 @@ func (b *Broker) Start(ctx context.Context) (err error) {
 	return nil
 }
 
-func connect(ctx context.Context, url, name string, ready func(context.Context, jetstream.JetStream) (jetstream.Stream, error)) (_ *conn, err error) {
+func connect(ctx context.Context, url, name string, creds credentials, ready func(context.Context, jetstream.JetStream) (jetstream.Stream, error)) (_ *conn, err error) {
 	timeout := connectWait
 	if d, ok := ctx.Deadline(); ok {
 		timeout = time.Until(d)
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("nats: connect %s: %w", url, err)
+		return nil, fmt.Errorf("nats: connect %s: %w", servers(url), err)
 	}
-	nc, err := natsgo.Connect(url, natsgo.Name(name), natsgo.Timeout(timeout), natsgo.MaxReconnects(-1))
+	opts := append([]natsgo.Option{natsgo.Name(name), natsgo.Timeout(timeout), natsgo.MaxReconnects(-1)}, creds.options()...)
+	nc, err := natsgo.Connect(url, opts...)
 	if err != nil {
-		return nil, fmt.Errorf("nats: connect %s: %w", url, err)
+		return nil, fmt.Errorf("nats: connect %s: %w", servers(url), err)
 	}
 	defer func() {
 		if err != nil {

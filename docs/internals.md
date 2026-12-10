@@ -66,6 +66,12 @@ store ──take──▶ claimed ──settle(nil)──▶ gone
 
 ## nats: the stream and its consumers
 
+- **Connect errors.** A failed connect names the URL's servers. The provider splits the URL on
+  commas and parses each server as nats.go does, putting `nats://` before a server that names no
+  scheme, then renders it as `scheme://host:port`, defaulting the port as nats.go does. The
+  rendering drops the userinfo; `url.URL.Redacted` would keep a token, which the URL carries as
+  the username. A server that does not parse renders as a placeholder, never raw. Validation
+  refuses such a URL first, because nats.go's own parse error would echo it.
 - **Capture.** A non-owner binds the stream and checks that its subjects capture every subject
   under Prefix, that is, every subject `Prefix.>` matches. Under NATS's wildcard rules `*` matches
   one token and a final `>` one or more. A stream subject captures when, token by token, each of
@@ -273,11 +279,13 @@ statements are named for their operation, keep the delimiter out of comments and
 no native form in a standard-tier file; a native file is exempt by its tier and carries its port
 note. The migrations have no native-forms check: the DDL is PostgreSQL's, the only engine's.
 
-### The compose harness
+### The compose stack
 
-`compose.yml` is test-only. Each service builds from `compose/<service>/Dockerfile`, which pins
-its image on its FROM line, its one pin, and carries its configuration and health check. Each
-keeps its data in tmpfs, so every start begins empty.
+`compose.yml` is a test-only stack, started and stopped by `db:up` and `db:down` for PostgreSQL,
+`nats:up` and `nats:down` for NATS, and `stack:up` and `stack:down` for both. Each service builds
+from `compose/<service>/Dockerfile`, which pins its image on its FROM line, its one pin, and
+carries its configuration and health check. Each keeps its data in tmpfs, so every start begins
+empty.
 
 PostgreSQL is the server the integration suite connects to through `MESSAGING_DSN`, creating and
 dropping a database per test. Its user, password, and database are the development values

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
 	libconfig "github.com/standards-lab/go-core/config"
@@ -231,99 +232,103 @@ func TestBuildPanicsOnAnInvalidRecorderExtension(t *testing.T) {
 }
 
 func TestConsume(t *testing.T) {
-	b := memory.New()
-	var log syncBuffer
-	rt := build(t, setup(t, b, slog.New(slog.NewTextHandler(&log, nil))))
-	type got struct {
-		data  payload
-		claim bool
-	}
-	calls := make(chan got, 4)
-	var failed sync.Once
-	sub := messaging.Subscription{Name: "consumer", Types: []string{"t"}, RetryDelay: 10 * time.Millisecond}
-	r, err := rt.Consume(sub, func(_ context.Context, d payload, claim messaging.Claim) error {
-		if d.N == 9 {
-			return event.Permanent(errors.New("nine is refused"))
+	synctest.Test(t, func(t *testing.T) {
+		b := memory.New()
+		var log syncBuffer
+		rt := build(t, setup(t, b, slog.New(slog.NewTextHandler(&log, nil))))
+		type got struct {
+			data  payload
+			claim bool
 		}
-		retry := false
-		if d.N == 5 {
-			failed.Do(func() { retry = true })
-		}
-		if retry {
-			return errors.New("five fails once")
-		}
-		calls <- got{data: d, claim: claim != nil}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	start(t, r)
-
-	for _, e := range []event.Event{
-		{ID: "bad", Source: "/test", Type: "t", DataContentType: "application/json", Data: []byte("{")},
-		{ID: "refused", Source: "/test", Type: "t", DataContentType: "application/json", Data: []byte(`{"n":9}`)},
-		{ID: "flaky", Source: "/test", Type: "t", DataContentType: "application/json", Data: []byte(`{"n":5}`)},
-		{ID: "good", Source: "/test", Type: "t", Subject: "s1", DataContentType: "application/json", Data: []byte(`{"n":7}`)},
-	} {
-		if err := b.Publish(t.Context(), e); err != nil {
+		calls := make(chan got, 4)
+		var failed sync.Once
+		sub := messaging.Subscription{Name: "consumer", Types: []string{"t"}, RetryDelay: 10 * time.Millisecond}
+		r, err := rt.Consume(sub, func(_ context.Context, d payload, claim messaging.Claim) error {
+			if d.N == 9 {
+				return event.Permanent(errors.New("nine is refused"))
+			}
+			retry := false
+			if d.N == 5 {
+				failed.Do(func() { retry = true })
+			}
+			if retry {
+				return errors.New("five fails once")
+			}
+			calls <- got{data: d, claim: claim != nil}
+			return nil
+		})
+		if err != nil {
 			t.Fatal(err)
 		}
-	}
-	handled := map[int]bool{}
-	for len(handled) < 2 {
+		start(t, r)
+
+		for _, e := range []event.Event{
+			{ID: "bad", Source: "/test", Type: "t", DataContentType: "application/json", Data: []byte("{")},
+			{ID: "refused", Source: "/test", Type: "t", DataContentType: "application/json", Data: []byte(`{"n":9}`)},
+			{ID: "flaky", Source: "/test", Type: "t", DataContentType: "application/json", Data: []byte(`{"n":5}`)},
+			{ID: "good", Source: "/test", Type: "t", Subject: "s1", DataContentType: "application/json", Data: []byte(`{"n":7}`)},
+		} {
+			if err := b.Publish(t.Context(), e); err != nil {
+				t.Fatal(err)
+			}
+		}
+		handled := map[int]bool{}
+		for len(handled) < 2 {
+			select {
+			case c := <-calls:
+				if handled[c.data.N] || c.data.N != 5 && c.data.N != 7 || !c.claim {
+					t.Fatalf("consumer got %+v, want n=5 and n=7 once each, with a claim", c)
+				}
+				handled[c.data.N] = true
+			case <-time.After(failsafe):
+				t.Fatal("timed out waiting for the good events")
+			}
+		}
+		time.Sleep(sub.RetryDelay)
+		synctest.Wait()
 		select {
 		case c := <-calls:
-			if handled[c.data.N] || c.data.N != 5 && c.data.N != 7 || !c.claim {
-				t.Fatalf("consumer got %+v, want n=5 and n=7 once each, with a claim", c)
-			}
-			handled[c.data.N] = true
-		case <-time.After(failsafe):
-			t.Fatal("timed out waiting for the good events")
+			t.Errorf("consumer called again with %+v", c)
+		default:
 		}
-	}
-	select {
-	case c := <-calls:
-		t.Errorf("consumer called again with %+v", c)
-	case <-time.After(50 * time.Millisecond):
-	}
 
-	lines := strings.Split(strings.TrimSpace(log.String()), "\n")
-	outcomes := func(id string) []string {
-		var out []string
-		for _, l := range lines {
-			if strings.Contains(l, "event="+id+" ") {
-				_, o, _ := strings.Cut(l, "outcome=")
-				o, _, _ = strings.Cut(o, " ")
-				out = append(out, o)
+		lines := strings.Split(strings.TrimSpace(log.String()), "\n")
+		outcomes := func(id string) []string {
+			var out []string
+			for _, l := range lines {
+				if strings.Contains(l, "event="+id+" ") {
+					_, o, _ := strings.Cut(l, "outcome=")
+					o, _, _ = strings.Cut(o, " ")
+					out = append(out, o)
+				}
+			}
+			return out
+		}
+		for id, want := range map[string][]string{
+			"bad": {"refused"}, "refused": {"refused"}, "flaky": {"retried", "handled"}, "good": {"handled"},
+		} {
+			if got := outcomes(id); !slices.Equal(got, want) {
+				t.Errorf("%s's deliveries were logged as %v, want %v:\n%s", id, got, want, log.String())
 			}
 		}
-		return out
-	}
-	for id, want := range map[string][]string{
-		"bad": {"refused"}, "refused": {"refused"}, "flaky": {"retried", "handled"}, "good": {"handled"},
-	} {
-		if got := outcomes(id); !slices.Equal(got, want) {
-			t.Errorf("%s's deliveries were logged as %v, want %v:\n%s", id, got, want, log.String())
+		for _, want := range []string{
+			`level=WARN msg="event refused" consumer=consumer type=t event=refused`,
+			`error="permanent: nine is refused"`,
+			`msg="event consumed" consumer=consumer type=t event=flaky subject="" outcome=retried error="five fails once"`,
+			`level=INFO msg="event consumed" consumer=consumer type=t event=good subject=s1 outcome=handled`,
+		} {
+			if !strings.Contains(log.String(), want) {
+				t.Errorf("the log lacks %s:\n%s", want, log.String())
+			}
 		}
-	}
-	for _, want := range []string{
-		`level=WARN msg="event refused" consumer=consumer type=t event=refused`,
-		`error="permanent: nine is refused"`,
-		`msg="event consumed" consumer=consumer type=t event=flaky subject="" outcome=retried error="five fails once"`,
-		`level=INFO msg="event consumed" consumer=consumer type=t event=good subject=s1 outcome=handled`,
-	} {
-		if !strings.Contains(log.String(), want) {
-			t.Errorf("the log lacks %s:\n%s", want, log.String())
+		if strings.Contains(log.String(), "messaging failure") {
+			t.Errorf("an unlimited subscription reported a failure:\n%s", log.String())
 		}
-	}
-	if strings.Contains(log.String(), "messaging failure") {
-		t.Errorf("an unlimited subscription reported a failure:\n%s", log.String())
-	}
 
-	if _, err := rt.Consume(messaging.Subscription{Name: "a.b"}, func(context.Context, payload, messaging.Claim) error { return nil }); err == nil {
-		t.Error("Consume accepted an invalid subscription")
-	}
+		if _, err := rt.Consume(messaging.Subscription{Name: "a.b"}, func(context.Context, payload, messaging.Claim) error { return nil }); err == nil {
+			t.Error("Consume accepted an invalid subscription")
+		}
+	})
 }
 
 type failures struct {
@@ -343,14 +348,11 @@ func (f *failures) all() []messaging.Failure {
 	return slices.Clone(f.got)
 }
 
-func waitFor(t *testing.T, what string, cond func() bool) {
+func whenIdle(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(failsafe)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(time.Millisecond)
+	synctest.Wait()
+	if !cond() {
+		t.Fatalf("idle while waiting for %s", what)
 	}
 }
 
@@ -382,7 +384,7 @@ func consume(t *testing.T, b messaging.Broker, f *failures, sub messaging.Subscr
 
 var event1 = event.Event{ID: "e1", Source: "/test", Type: "t", DataContentType: "application/json", Data: []byte(`{"n":1}`)}
 
-func awaitAttempts(t *testing.T, attempts <-chan int, want ...int) {
+func awaitAttempts(t *testing.T, attempts <-chan int, retry time.Duration, want ...int) {
 	t.Helper()
 	var got []int
 	for len(got) < len(want) {
@@ -393,10 +395,12 @@ func awaitAttempts(t *testing.T, attempts <-chan int, want ...int) {
 			t.Fatalf("handler called on attempts %v, want %v", got, want)
 		}
 	}
+	time.Sleep(retry)
+	synctest.Wait()
 	select {
 	case a := <-attempts:
 		got = append(got, a)
-	case <-time.After(50 * time.Millisecond):
+	default:
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("handler called on attempts %v, want %v", got, want)
@@ -404,46 +408,50 @@ func awaitAttempts(t *testing.T, attempts <-chan int, want ...int) {
 }
 
 func TestExhaustionIsReportedOnceOnTheLastAttempt(t *testing.T) {
-	b := memory.New()
-	var f failures
-	cause := errors.New("still failing")
-	sub := messaging.Subscription{Name: "consumer", MaxDeliver: 3, RetryDelay: time.Millisecond}
-	attempts := consume(t, b, &f, sub, func(int) error { return cause })
-	if err := b.Publish(t.Context(), event1); err != nil {
-		t.Fatal(err)
-	}
-	awaitAttempts(t, attempts, 1, 2, 3)
+	synctest.Test(t, func(t *testing.T) {
+		b := memory.New()
+		var f failures
+		cause := errors.New("still failing")
+		sub := messaging.Subscription{Name: "consumer", MaxDeliver: 3, RetryDelay: time.Millisecond}
+		attempts := consume(t, b, &f, sub, func(int) error { return cause })
+		if err := b.Publish(t.Context(), event1); err != nil {
+			t.Fatal(err)
+		}
+		awaitAttempts(t, attempts, sub.RetryDelay, 1, 2, 3)
 
-	got := f.all()
-	if len(got) != 1 {
-		t.Fatalf("hook got %+v, want one exhausted failure", got)
-	}
-	want := messaging.Failure{
-		Kind: messaging.FailureExhausted, Consumer: "consumer",
-		EventSource: "/test", EventID: "e1", EventType: "t", Attempt: 3, Err: cause,
-	}
-	if got[0] != want {
-		t.Errorf("hook got %+v, want %+v", got[0], want)
-	}
+		got := f.all()
+		if len(got) != 1 {
+			t.Fatalf("hook got %+v, want one exhausted failure", got)
+		}
+		want := messaging.Failure{
+			Kind: messaging.FailureExhausted, Consumer: "consumer",
+			EventSource: "/test", EventID: "e1", EventType: "t", Attempt: 3, Err: cause,
+		}
+		if got[0] != want {
+			t.Errorf("hook got %+v, want %+v", got[0], want)
+		}
+	})
 }
 
 func TestPermanentRefusalOnTheLastAttemptIsNotExhaustion(t *testing.T) {
-	b := memory.New()
-	var f failures
-	sub := messaging.Subscription{Name: "consumer", MaxDeliver: 2, RetryDelay: time.Millisecond}
-	attempts := consume(t, b, &f, sub, func(attempt int) error {
-		if attempt == 2 {
-			return event.Permanent(errors.New("refused"))
+	synctest.Test(t, func(t *testing.T) {
+		b := memory.New()
+		var f failures
+		sub := messaging.Subscription{Name: "consumer", MaxDeliver: 2, RetryDelay: time.Millisecond}
+		attempts := consume(t, b, &f, sub, func(attempt int) error {
+			if attempt == 2 {
+				return event.Permanent(errors.New("refused"))
+			}
+			return errors.New("transient")
+		})
+		if err := b.Publish(t.Context(), event1); err != nil {
+			t.Fatal(err)
 		}
-		return errors.New("transient")
+		awaitAttempts(t, attempts, sub.RetryDelay, 1, 2)
+		if got := f.all(); len(got) != 0 {
+			t.Errorf("hook got %+v, want nothing", got)
+		}
 	})
-	if err := b.Publish(t.Context(), event1); err != nil {
-		t.Fatal(err)
-	}
-	awaitAttempts(t, attempts, 1, 2)
-	if got := f.all(); len(got) != 0 {
-		t.Errorf("hook got %+v, want nothing", got)
-	}
 }
 
 type fakeBroker struct {
@@ -501,13 +509,15 @@ func TestSourceFailuresReachTheHook(t *testing.T) {
 }
 
 func TestNoAttemptIsNoExhaustion(t *testing.T) {
-	b := &fakeBroker{src: &source{events: []event.Event{event1}}}
-	var f failures
-	attempts := consume(t, b, &f, messaging.Subscription{Name: "consumer"}, func(int) error { return errors.New("fails") })
-	awaitAttempts(t, attempts, 0)
-	if got := f.all(); len(got) != 0 {
-		t.Errorf("hook got %+v, want nothing", got)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		b := &fakeBroker{src: &source{events: []event.Event{event1}}}
+		var f failures
+		attempts := consume(t, b, &f, messaging.Subscription{Name: "consumer"}, func(int) error { return errors.New("fails") })
+		awaitAttempts(t, attempts, 0, 0)
+		if got := f.all(); len(got) != 0 {
+			t.Errorf("hook got %+v, want nothing", got)
+		}
+	})
 }
 
 func exhaust(t *testing.T, s messaging.Setup, b messaging.Broker) {
@@ -526,34 +536,37 @@ func exhaust(t *testing.T, s messaging.Setup, b messaging.Broker) {
 }
 
 func TestDefaultHookLogsEachFailureAtWarn(t *testing.T) {
-	b := memory.New()
-	var log syncBuffer
-	exhaust(t, setup(t, b, slog.New(slog.NewTextHandler(&log, nil))), b)
-	const want = `level=WARN msg="messaging failure" kind=exhausted consumer=consumer type=t event=e1 source=/test attempt=1 error="gave up"`
-	waitFor(t, "the failure's log line", func() bool { return strings.Contains(log.String(), "messaging failure") })
-	if !strings.Contains(log.String(), want) {
-		t.Errorf("the log lacks %s:\n%s", want, log.String())
-	}
-	if n := strings.Count(log.String(), "messaging failure"); n != 1 {
-		t.Errorf("logged %d failures, want 1:\n%s", n, log.String())
-	}
+	synctest.Test(t, func(t *testing.T) {
+		b := memory.New()
+		var log syncBuffer
+		exhaust(t, setup(t, b, slog.New(slog.NewTextHandler(&log, nil))), b)
+		const want = `level=WARN msg="messaging failure" kind=exhausted consumer=consumer type=t event=e1 source=/test attempt=1 error="gave up"`
+		whenIdle(t, "the failure's log line", func() bool { return strings.Contains(log.String(), "messaging failure") })
+		if !strings.Contains(log.String(), want) {
+			t.Errorf("the log lacks %s:\n%s", want, log.String())
+		}
+		if n := strings.Count(log.String(), "messaging failure"); n != 1 {
+			t.Errorf("logged %d failures, want 1:\n%s", n, log.String())
+		}
+	})
 }
 
 func TestOnFailureReplacesTheDefaultHook(t *testing.T) {
-	b := memory.New()
-	var log syncBuffer
-	var f failures
-	s := setup(t, b, slog.New(slog.NewTextHandler(&log, nil)))
-	s.OnFailure = f.hook
-	exhaust(t, s, b)
-	waitFor(t, "the failure", func() bool { return len(f.all()) > 0 })
-	if got := f.all(); len(got) != 1 || got[0].Kind != messaging.FailureExhausted || got[0].EventID != "e1" {
-		t.Errorf("hook got %+v, want e1's exhaustion", got)
-	}
-	time.Sleep(settleTime)
-	if strings.Contains(log.String(), "messaging failure") {
-		t.Errorf("the default hook logged although OnFailure was set:\n%s", log.String())
-	}
+	synctest.Test(t, func(t *testing.T) {
+		b := memory.New()
+		var log syncBuffer
+		var f failures
+		s := setup(t, b, slog.New(slog.NewTextHandler(&log, nil)))
+		s.OnFailure = f.hook
+		exhaust(t, s, b)
+		whenIdle(t, "the failure", func() bool { return len(f.all()) > 0 })
+		if got := f.all(); len(got) != 1 || got[0].Kind != messaging.FailureExhausted || got[0].EventID != "e1" {
+			t.Errorf("hook got %+v, want e1's exhaustion", got)
+		}
+		if strings.Contains(log.String(), "messaging failure") {
+			t.Errorf("the default hook logged although OnFailure was set:\n%s", log.String())
+		}
+	})
 }
 
 var claimColumns = []string{"seq", "header", "data"}
@@ -572,83 +585,87 @@ func claimEvent(t *testing.T, seq int64, e event.Event) sqltest.Response {
 }
 
 func TestRelayFailuresReachTheHookClassified(t *testing.T) {
-	broken := errors.New("connection reset")
-	down := errors.New("broker down")
-	pool, rec := sqltest.Open(t,
-		sqltest.Response{Columns: claimColumns, Rows: [][]driver.Value{{int64(1), []byte("not json"), []byte("{}")}}},
-		sqltest.Response{Affected: 1},
-		claimEvent(t, 2, event1),
-		sqltest.Response{Err: broken},
-	)
-	db := sqlate.Wrap(pool, sqltest.Dialect{})
-	cfg := config(t)
-	cfg.RelayPoll = libconfig.Duration(time.Hour)
-	cfg.RelayTimeout = libconfig.Duration(time.Hour)
-	b := &fakeBroker{fail: map[string]error{"e1": down}}
-	var f failures
-	s := setup(t, b, slog.New(slog.DiscardHandler))
-	s.Config, s.OnFailure = cfg, f.hook
-	r := build(t, s).Relay(db)
-	if err := r.Start(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "the first pass's failures", func() bool { return len(f.all()) == 2 })
-	if err := r.Shutdown(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if rec.Pending() != 0 {
-		t.Fatalf("%d scripted responses left: the last pass did not run", rec.Pending())
-	}
-
-	got := f.all()
-	if len(got) != 3 {
-		t.Fatalf("hook got %+v, want a quarantine and two relay failures", got)
-	}
-	if q, ok := errors.AsType[*outbox.QuarantineError](got[0].Err); got[0].Kind != messaging.FailureQuarantine || !ok || q.Seq != 1 || got[0].EventID != "" {
-		t.Errorf("first failure = %+v, want row 1's quarantine, with no event", got[0])
-	}
-	if p, ok := errors.AsType[*outbox.PublishError](got[1].Err); got[1].Kind != messaging.FailureRelay || !ok || p.Seq != 2 || !errors.Is(got[1].Err, down) {
-		t.Errorf("second failure = %+v, want row 2's publish failure", got[1])
-	}
-	if got[1].EventSource != "/test" || got[1].EventID != "e1" || got[1].EventType != "t" {
-		t.Errorf("second failure = %+v, want event e1's identity", got[1])
-	}
-	if got[2].Kind != messaging.FailureRelay || !errors.Is(got[2].Err, broken) || got[2].EventID != "" {
-		t.Errorf("third failure = %+v, want the database error, with no event", got[2])
-	}
-	for _, fl := range got {
-		if fl.Consumer != "" || fl.Attempt != 0 {
-			t.Errorf("relay failure %+v names a consumer or an attempt", fl)
+	synctest.Test(t, func(t *testing.T) {
+		broken := errors.New("connection reset")
+		down := errors.New("broker down")
+		pool, rec := sqltest.Open(t,
+			sqltest.Response{Columns: claimColumns, Rows: [][]driver.Value{{int64(1), []byte("not json"), []byte("{}")}}},
+			sqltest.Response{Affected: 1},
+			claimEvent(t, 2, event1),
+			sqltest.Response{Err: broken},
+		)
+		db := sqlate.Wrap(pool, sqltest.Dialect{})
+		cfg := config(t)
+		cfg.RelayPoll = libconfig.Duration(time.Hour)
+		cfg.RelayTimeout = libconfig.Duration(time.Hour)
+		b := &fakeBroker{fail: map[string]error{"e1": down}}
+		var f failures
+		s := setup(t, b, slog.New(slog.DiscardHandler))
+		s.Config, s.OnFailure = cfg, f.hook
+		r := build(t, s).Relay(db)
+		if err := r.Start(context.Background()); err != nil {
+			t.Fatal(err)
 		}
-	}
+		whenIdle(t, "the first pass's failures", func() bool { return len(f.all()) == 2 })
+		if err := r.Shutdown(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Pending() != 0 {
+			t.Fatalf("%d scripted responses left: the last pass did not run", rec.Pending())
+		}
 
-	b.mu.Lock()
-	deadlines := slices.Clone(b.deadlines)
-	b.mu.Unlock()
-	if len(deadlines) != 1 || time.Until(deadlines[0]) < 30*time.Minute {
-		t.Errorf("publish deadlines = %v, want one an hour out, the configured relay timeout", deadlines)
-	}
+		got := f.all()
+		if len(got) != 3 {
+			t.Fatalf("hook got %+v, want a quarantine and two relay failures", got)
+		}
+		if q, ok := errors.AsType[*outbox.QuarantineError](got[0].Err); got[0].Kind != messaging.FailureQuarantine || !ok || q.Seq != 1 || got[0].EventID != "" {
+			t.Errorf("first failure = %+v, want row 1's quarantine, with no event", got[0])
+		}
+		if p, ok := errors.AsType[*outbox.PublishError](got[1].Err); got[1].Kind != messaging.FailureRelay || !ok || p.Seq != 2 || !errors.Is(got[1].Err, down) {
+			t.Errorf("second failure = %+v, want row 2's publish failure", got[1])
+		}
+		if got[1].EventSource != "/test" || got[1].EventID != "e1" || got[1].EventType != "t" {
+			t.Errorf("second failure = %+v, want event e1's identity", got[1])
+		}
+		if got[2].Kind != messaging.FailureRelay || !errors.Is(got[2].Err, broken) || got[2].EventID != "" {
+			t.Errorf("third failure = %+v, want the database error, with no event", got[2])
+		}
+		for _, fl := range got {
+			if fl.Consumer != "" || fl.Attempt != 0 {
+				t.Errorf("relay failure %+v names a consumer or an attempt", fl)
+			}
+		}
+
+		b.mu.Lock()
+		deadlines := slices.Clone(b.deadlines)
+		b.mu.Unlock()
+		if len(deadlines) != 1 || time.Until(deadlines[0]) < 30*time.Minute {
+			t.Errorf("publish deadlines = %v, want one an hour out, the configured relay timeout", deadlines)
+		}
+	})
 }
 
 func TestRelayQuarantineCarriesTheEvent(t *testing.T) {
-	pool, _ := sqltest.Open(t, claimEvent(t, 1, event1), sqltest.Response{Affected: 1}, sqltest.Response{Columns: claimColumns})
-	cfg := config(t)
-	cfg.RelayPoll = libconfig.Duration(time.Hour)
-	b := &fakeBroker{fail: map[string]error{"e1": event.Permanent(errors.New("too large"))}}
-	var f failures
-	s := setup(t, b, slog.New(slog.DiscardHandler))
-	s.Config, s.OnFailure = cfg, f.hook
-	r := build(t, s).Relay(sqlate.Wrap(pool, sqltest.Dialect{}))
-	if err := r.Start(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "the quarantine", func() bool { return len(f.all()) > 0 })
-	_ = r.Shutdown(context.Background())
+	synctest.Test(t, func(t *testing.T) {
+		pool, _ := sqltest.Open(t, claimEvent(t, 1, event1), sqltest.Response{Affected: 1}, sqltest.Response{Columns: claimColumns})
+		cfg := config(t)
+		cfg.RelayPoll = libconfig.Duration(time.Hour)
+		b := &fakeBroker{fail: map[string]error{"e1": event.Permanent(errors.New("too large"))}}
+		var f failures
+		s := setup(t, b, slog.New(slog.DiscardHandler))
+		s.Config, s.OnFailure = cfg, f.hook
+		r := build(t, s).Relay(sqlate.Wrap(pool, sqltest.Dialect{}))
+		if err := r.Start(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		whenIdle(t, "the quarantine", func() bool { return len(f.all()) > 0 })
+		_ = r.Shutdown(context.Background())
 
-	got := f.all()[0]
-	if got.Kind != messaging.FailureQuarantine || got.EventSource != "/test" || got.EventID != "e1" || got.EventType != "t" {
-		t.Errorf("failure = %+v, want e1's quarantine", got)
-	}
+		got := f.all()[0]
+		if got.Kind != messaging.FailureQuarantine || got.EventSource != "/test" || got.EventID != "e1" || got.EventType != "t" {
+			t.Errorf("failure = %+v, want e1's quarantine", got)
+		}
+	})
 }
 
 func TestConfigFinalize(t *testing.T) {
@@ -704,143 +721,148 @@ func (b *syncBuffer) String() string {
 }
 
 func TestWork(t *testing.T) {
-	q := memory.NewQueue()
-	var log syncBuffer
-	var f failures
-	s := setup(t, memory.New(), slog.New(slog.NewTextHandler(&log, nil)))
-	s.OnFailure = f.hook
-	rt := build(t, s)
-	w := messaging.Worker{Name: "worker", MaxDeliver: 2, DeadLetter: "jobs.dead"}
-	handled := make(chan int, 4)
-	var failed sync.Once
-	r, err := rt.Work(q, w, func(_ context.Context, d payload) error {
-		switch d.N {
-		case 9:
-			return event.Permanent(errors.New("nine is refused"))
-		case 3:
-			return errors.New("three always fails")
-		case 5:
-			retry := false
-			failed.Do(func() { retry = true })
-			if retry {
-				return errors.New("five fails once")
+	synctest.Test(t, func(t *testing.T) {
+		q := memory.NewQueue()
+		var log syncBuffer
+		var f failures
+		s := setup(t, memory.New(), slog.New(slog.NewTextHandler(&log, nil)))
+		s.OnFailure = f.hook
+		rt := build(t, s)
+		w := messaging.Worker{Name: "worker", MaxDeliver: 2, DeadLetter: "jobs.dead"}
+		handled := make(chan int, 4)
+		var failed sync.Once
+		r, err := rt.Work(q, w, func(_ context.Context, d payload) error {
+			switch d.N {
+			case 9:
+				return event.Permanent(errors.New("nine is refused"))
+			case 3:
+				return errors.New("three always fails")
+			case 5:
+				retry := false
+				failed.Do(func() { retry = true })
+				if retry {
+					return errors.New("five fails once")
+				}
 			}
-		}
-		handled <- d.N
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	start(t, r)
-
-	var dead []string
-	var deadMu sync.Mutex
-	dr, err := rt.Work(q, messaging.Worker{Name: "dead", Subject: "jobs.dead", MaxDeliver: 1, DeadLetter: "jobs.dead.dead"}, func(ctx context.Context, d payload) error {
-		deadMu.Lock()
-		defer deadMu.Unlock()
-		dead = append(dead, strconv.Itoa(d.N))
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	start(t, dr)
-
-	for _, e := range []event.Event{
-		{ID: "bad", Source: "/test", Type: "t", DataContentType: "application/json", Data: []byte(`{"n":0`)},
-		{ID: "refused", Source: "/test", Type: "t", DataContentType: "application/json", Data: []byte(`{"n":9}`)},
-		{ID: "exhausted", Source: "/test", Type: "t", DataContentType: "application/json", Data: []byte(`{"n":3}`)},
-		{ID: "flaky", Source: "/test", Type: "t", DataContentType: "application/json", Data: []byte(`{"n":5}`)},
-		{ID: "good", Source: "/test", Type: "t", Subject: "s1", DataContentType: "application/json", Data: []byte(`{"n":7}`)},
-	} {
-		if err := q.Enqueue(t.Context(), e); err != nil {
+			handled <- d.N
+			return nil
+		})
+		if err != nil {
 			t.Fatal(err)
 		}
-	}
-	got := map[int]bool{}
-	for len(got) < 2 {
-		select {
-		case n := <-handled:
-			if got[n] || n != 5 && n != 7 {
-				t.Fatalf("worker handled n=%d, want n=5 and n=7 once each", n)
-			}
-			got[n] = true
-		case <-time.After(failsafe):
-			t.Fatal("timed out waiting for the good jobs")
-		}
-	}
-	waitFor(t, "the dead letters whose data decodes", func() bool {
-		deadMu.Lock()
-		defer deadMu.Unlock()
-		return len(dead) == 2
-	})
-	waitFor(t, "the worker's seven deliveries logged", func() bool {
-		return strings.Count(log.String(), "worker=worker ") >= 7
-	})
+		start(t, r)
 
-	lines := strings.Split(strings.TrimSpace(log.String()), "\n")
-	outcomes := func(id string) []string {
-		var out []string
-		for _, l := range lines {
-			if strings.Contains(l, "worker=worker ") && strings.Contains(l, "event="+id+" ") {
-				_, o, _ := strings.Cut(l, "outcome=")
-				o, _, _ = strings.Cut(o, " ")
-				out = append(out, o)
+		var dead []string
+		var deadMu sync.Mutex
+		dr, err := rt.Work(q, messaging.Worker{Name: "dead", Subject: "jobs.dead", MaxDeliver: 1, DeadLetter: "jobs.dead.dead"}, func(ctx context.Context, d payload) error {
+			deadMu.Lock()
+			defer deadMu.Unlock()
+			dead = append(dead, strconv.Itoa(d.N))
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		start(t, dr)
+
+		for _, e := range []event.Event{
+			{ID: "bad", Source: "/test", Type: "t", DataContentType: "application/json", Data: []byte(`{"n":0`)},
+			{ID: "refused", Source: "/test", Type: "t", DataContentType: "application/json", Data: []byte(`{"n":9}`)},
+			{ID: "exhausted", Source: "/test", Type: "t", DataContentType: "application/json", Data: []byte(`{"n":3}`)},
+			{ID: "flaky", Source: "/test", Type: "t", DataContentType: "application/json", Data: []byte(`{"n":5}`)},
+			{ID: "good", Source: "/test", Type: "t", Subject: "s1", DataContentType: "application/json", Data: []byte(`{"n":7}`)},
+		} {
+			if err := q.Enqueue(t.Context(), e); err != nil {
+				t.Fatal(err)
 			}
 		}
-		return out
-	}
-	for id, want := range map[string][]string{
-		"bad": {"refused"}, "refused": {"refused"}, "exhausted": {"retried", "exhausted"}, "flaky": {"retried", "handled"}, "good": {"handled"},
-	} {
-		if got := outcomes(id); !slices.Equal(got, want) {
-			t.Errorf("%s's deliveries were logged as %v, want %v:\n%s", id, got, want, log.String())
+		got := map[int]bool{}
+		for len(got) < 2 {
+			select {
+			case n := <-handled:
+				if got[n] || n != 5 && n != 7 {
+					t.Fatalf("worker handled n=%d, want n=5 and n=7 once each", n)
+				}
+				got[n] = true
+			case <-time.After(failsafe):
+				t.Fatal("timed out waiting for the good jobs")
+			}
 		}
-	}
-	for _, want := range []string{
-		`level=WARN msg="job refused" worker=worker type=t event=refused subject="" attempt=1 outcome=refused error="permanent: nine is refused"`,
-		`level=WARN msg="job exhausted" worker=worker type=t event=exhausted subject="" attempt=2 outcome=exhausted error="three always fails"`,
-		`level=INFO msg="job worked" worker=worker type=t event=flaky subject="" attempt=1 outcome=retried error="five fails once"`,
-		`level=INFO msg="job worked" worker=worker type=t event=good subject=s1 attempt=1 outcome=handled`,
-	} {
-		if !strings.Contains(log.String(), want) {
-			t.Errorf("the log lacks %s:\n%s", want, log.String())
-		}
-	}
-	if got := f.all(); len(got) != 0 {
-		t.Errorf("hook got %+v, want nothing", got)
-	}
+		whenIdle(t, "the dead letters whose data decodes", func() bool {
+			deadMu.Lock()
+			defer deadMu.Unlock()
+			return len(dead) == 2
+		})
+		whenIdle(t, "the worker's seven deliveries logged", func() bool {
+			return strings.Count(log.String(), "worker=worker ") >= 7
+		})
 
-	if _, err := rt.Work(q, messaging.Worker{Name: "a.b"}, func(context.Context, payload) error { return nil }); err == nil {
-		t.Error("Work accepted an invalid worker")
-	}
+		lines := strings.Split(strings.TrimSpace(log.String()), "\n")
+		outcomes := func(id string) []string {
+			var out []string
+			for _, l := range lines {
+				if strings.Contains(l, "worker=worker ") && strings.Contains(l, "event="+id+" ") {
+					_, o, _ := strings.Cut(l, "outcome=")
+					o, _, _ = strings.Cut(o, " ")
+					out = append(out, o)
+				}
+			}
+			return out
+		}
+		for id, want := range map[string][]string{
+			"bad": {"refused"}, "refused": {"refused"}, "exhausted": {"retried", "exhausted"}, "flaky": {"retried", "handled"}, "good": {"handled"},
+		} {
+			if got := outcomes(id); !slices.Equal(got, want) {
+				t.Errorf("%s's deliveries were logged as %v, want %v:\n%s", id, got, want, log.String())
+			}
+		}
+		for _, want := range []string{
+			`level=WARN msg="job refused" worker=worker type=t event=refused subject="" attempt=1 outcome=refused error="permanent: nine is refused"`,
+			`level=WARN msg="job exhausted" worker=worker type=t event=exhausted subject="" attempt=2 outcome=exhausted error="three always fails"`,
+			`level=INFO msg="job worked" worker=worker type=t event=flaky subject="" attempt=1 outcome=retried error="five fails once"`,
+			`level=INFO msg="job worked" worker=worker type=t event=good subject=s1 attempt=1 outcome=handled`,
+		} {
+			if !strings.Contains(log.String(), want) {
+				t.Errorf("the log lacks %s:\n%s", want, log.String())
+			}
+		}
+		if got := f.all(); len(got) != 0 {
+			t.Errorf("hook got %+v, want nothing", got)
+		}
+
+		if _, err := rt.Work(q, messaging.Worker{Name: "a.b"}, func(context.Context, payload) error { return nil }); err == nil {
+			t.Error("Work accepted an invalid worker")
+		}
+	})
 }
 
 func TestWorkGateWaitsForTheExclusiveHolder(t *testing.T) {
-	var g reactor.Gate
-	release := hold(t, &g)
-	q := memory.NewQueue()
-	var log syncBuffer
-	s := setup(t, memory.New(), slog.New(slog.NewTextHandler(&log, nil)))
-	s.Gate = &g
-	attempts := make(chan int, 4)
-	r, err := build(t, s).Work(q, messaging.Worker{Name: "worker", MaxDeliver: 1, DeadLetter: "jobs.dead"}, func(ctx context.Context, _ payload) error {
-		attempts <- messaging.Attempt(ctx)
-		return nil
+	synctest.Test(t, func(t *testing.T) {
+		var g reactor.Gate
+		release := hold(t, &g)
+		q := memory.NewQueue()
+		var log syncBuffer
+		s := setup(t, memory.New(), slog.New(slog.NewTextHandler(&log, nil)))
+		s.Gate = &g
+		attempts := make(chan int, 4)
+		r, err := build(t, s).Work(q, messaging.Worker{Name: "worker", MaxDeliver: 1, DeadLetter: "jobs.dead"}, func(ctx context.Context, _ payload) error {
+			attempts <- messaging.Attempt(ctx)
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		start(t, r)
+		if err := q.Enqueue(t.Context(), event.Event{ID: "x", Source: "/test", Type: "t", Data: []byte("{}")}); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		select {
+		case a := <-attempts:
+			t.Fatalf("handler called on attempt %d while the gate was held exclusively", a)
+		default:
+		}
+		release()
+		awaitAttempts(t, attempts, 0, 1)
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	start(t, r)
-	if err := q.Enqueue(t.Context(), event.Event{ID: "x", Source: "/test", Type: "t", Data: []byte("{}")}); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case a := <-attempts:
-		t.Fatalf("handler called on attempt %d while the gate was held exclusively", a)
-	case <-time.After(settleTime):
-	}
-	release()
-	awaitAttempts(t, attempts, 1)
 }

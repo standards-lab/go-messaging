@@ -3,6 +3,7 @@ package memorytest
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/standards-lab/go-core/event"
@@ -16,8 +17,9 @@ const Failsafe = 5 * time.Second
 var Jobs = messaging.Worker{Name: "jobs", MaxDeliver: 1, AckWait: 2 * time.Second, DeadLetter: "jobs.dead"}
 
 // Receive subscribes w to q and runs its source with fn until the test
-// ends, returning once the source is receiving. It fails t if the source
-// is still receiving [Failsafe] after the test's end.
+// ends, returning once the source is receiving. It must run in a
+// [synctest.Test] bubble. It fails t if the source is not receiving once
+// the bubble is idle, or is still receiving [Failsafe] after the test's end.
 func Receive(t *testing.T, q messaging.Queue, w messaging.Worker, fn func(context.Context, event.Event) error) {
 	t.Helper()
 	src, err := q.Subscribe(w, nil)
@@ -38,18 +40,8 @@ func Receive(t *testing.T, q messaging.Queue, w messaging.Worker, fn func(contex
 			t.Error("Receive did not return after its context ended")
 		}
 	})
-	WaitFor(t, src.Ready, "the worker to be receiving")
-}
-
-// WaitFor fails t unless cond holds within [Failsafe]; what names the
-// condition in the failure.
-func WaitFor(t *testing.T, cond func() bool, what string) {
-	t.Helper()
-	deadline := time.Now().Add(Failsafe)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(time.Millisecond)
+	synctest.Wait()
+	if !src.Ready() {
+		t.Fatal("the worker is not receiving")
 	}
 }

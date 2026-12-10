@@ -2,6 +2,6 @@
 #MISE description="Run the postgres module's integration suite against a fresh compose PostgreSQL at MESSAGING_DSN, then stop it, printing its log on failure"
 set -e
 export GOWORK=off
-trap 'rc=$?; [ $rc -eq 0 ] || docker compose logs postgres; docker compose down postgres; exit $rc' EXIT
-docker compose up -d --wait --build postgres
+trap 'rc=$?; [ $rc -eq 0 ] || docker compose logs postgres; mise run db:down; exit $rc' EXIT
+mise run db:up
 (cd postgres && go test -race -tags integration -count=1 -v ./...)

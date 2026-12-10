@@ -2,6 +2,6 @@
 #MISE description="Run the nats module's integration suite against a fresh compose NATS at MESSAGING_NATS_URL, then stop it, printing its log on failure"
 set -e
 export GOWORK=off
-trap 'rc=$?; [ $rc -eq 0 ] || docker compose logs nats; docker compose down nats; exit $rc' EXIT
-docker compose up -d --wait --build nats
+trap 'rc=$?; [ $rc -eq 0 ] || docker compose logs nats; mise run nats:down; exit $rc' EXIT
+mise run nats:up
 (cd nats && go test -race -tags integration -count=1 -v ./...)

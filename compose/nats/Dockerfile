@@ -1,4 +1,4 @@
-# The harness's NATS with JetStream, for the nats module's integration suite.
+# The stack's NATS with JetStream, for the nats module's integration suite.
 # See docs/internals.md
 FROM nats:2.15.3-alpine
 

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/standards-lab/go-core/event"
@@ -78,30 +79,41 @@ func (p *publisher) published() []string {
 	return slices.Clone(p.got)
 }
 
-func waitFor(t *testing.T, what string, cond func() bool) {
+func whenIdle(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(time.Millisecond)
+	synctest.Wait()
+	if !cond() {
+		t.Fatalf("idle while waiting for %s", what)
 	}
+}
+
+func receive(t *testing.T, r *outbox.Relay, fn func(context.Context, event.Event) error) (stop func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- r.Receive(ctx, fn) }()
+	return func() {
+		t.Helper()
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatalf("Receive = %v, want nil", err)
+		}
+	}
+}
+
+func passEnded(t *testing.T, rec *sqltest.Recorder) {
+	t.Helper()
+	whenIdle(t, "the pass to end", func() bool {
+		ops := rec.Ops()
+		return rec.Pending() == 0 && len(ops) > 0 && ops[len(ops)-1] == sqltest.OpRollback
+	})
 }
 
 func runPass(t *testing.T, r *outbox.Relay, rec *sqltest.Recorder, fn func(context.Context, event.Event) error) {
 	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- r.Receive(ctx, fn) }()
-	waitFor(t, "the pass to end", func() bool {
-		ops := rec.Ops()
-		return rec.Pending() == 0 && len(ops) > 0 && ops[len(ops)-1] == sqltest.OpRollback
-	})
-	cancel()
-	if err := <-done; err != nil {
-		t.Fatalf("Receive = %v, want nil", err)
-	}
+	stop := receive(t, r, fn)
+	passEnded(t, rec)
+	stop()
 }
 
 func execArgs(rec *sqltest.Recorder, part string) [][]any {
@@ -115,30 +127,32 @@ func execArgs(rec *sqltest.Recorder, part string) [][]any {
 }
 
 func TestRelayPublishesInSeqOrderOneRowPerTransaction(t *testing.T) {
-	db, rec := open(t,
-		claimEvent(t, 1, testEvent("a")), affected,
-		claimEvent(t, 2, testEvent("b")), affected,
-		noRow,
-	)
-	var rep reports
-	var pub publisher
-	runPass(t, newOutbox(t).Relay(db, noPoll, outbox.RelayOptions{Report: rep.report}), rec, pub.publish)
+	synctest.Test(t, func(t *testing.T) {
+		db, rec := open(t,
+			claimEvent(t, 1, testEvent("a")), affected,
+			claimEvent(t, 2, testEvent("b")), affected,
+			noRow,
+		)
+		var rep reports
+		var pub publisher
+		runPass(t, newOutbox(t).Relay(db, noPoll, outbox.RelayOptions{Report: rep.report}), rec, pub.publish)
 
-	if got := pub.published(); !slices.Equal(got, []string{"a", "b"}) {
-		t.Errorf("published %v, want [a b]", got)
-	}
-	row := []sqltest.Op{sqltest.OpBegin, sqltest.OpQuery, sqltest.OpExec, sqltest.OpCommit}
-	want := slices.Concat(row, row, []sqltest.Op{sqltest.OpBegin, sqltest.OpQuery, sqltest.OpRollback})
-	if ops := rec.Ops(); !slices.Equal(ops, want) {
-		t.Errorf("ops = %v, want %v: each row claimed and marked in its own transaction", ops, want)
-	}
-	marks := execArgs(rec, "SET p = 1")
-	if len(marks) != 2 || marks[0][0] != int64(1) || marks[1][0] != int64(2) {
-		t.Errorf("marked %v, want seq 1 then 2", marks)
-	}
-	if errs := rep.all(); len(errs) != 0 {
-		t.Errorf("reported %v on a clean pass", errs)
-	}
+		if got := pub.published(); !slices.Equal(got, []string{"a", "b"}) {
+			t.Errorf("published %v, want [a b]", got)
+		}
+		row := []sqltest.Op{sqltest.OpBegin, sqltest.OpQuery, sqltest.OpExec, sqltest.OpCommit}
+		want := slices.Concat(row, row, []sqltest.Op{sqltest.OpBegin, sqltest.OpQuery, sqltest.OpRollback})
+		if ops := rec.Ops(); !slices.Equal(ops, want) {
+			t.Errorf("ops = %v, want %v: each row claimed and marked in its own transaction", ops, want)
+		}
+		marks := execArgs(rec, "SET p = 1")
+		if len(marks) != 2 || marks[0][0] != int64(1) || marks[1][0] != int64(2) {
+			t.Errorf("marked %v, want seq 1 then 2", marks)
+		}
+		if errs := rep.all(); len(errs) != 0 {
+			t.Errorf("reported %v on a clean pass", errs)
+		}
+	})
 }
 
 func TestCorruptRowIsQuarantinedAndTheNextRowPublishes(t *testing.T) {
@@ -151,222 +165,222 @@ func TestCorruptRowIsQuarantinedAndTheNextRowPublishes(t *testing.T) {
 		"event":  undecodable,
 	} {
 		t.Run(name, func(t *testing.T) {
-			db, rec := open(t,
-				claim(1, header, []byte("{}")), affected,
-				claimEvent(t, 2, testEvent("b")), affected,
-				noRow,
-			)
-			var rep reports
-			var pub publisher
-			runPass(t, newOutbox(t).Relay(db, noPoll, outbox.RelayOptions{Report: rep.report}), rec, pub.publish)
+			synctest.Test(t, func(t *testing.T) {
+				db, rec := open(t,
+					claim(1, header, []byte("{}")), affected,
+					claimEvent(t, 2, testEvent("b")), affected,
+					noRow,
+				)
+				var rep reports
+				var pub publisher
+				runPass(t, newOutbox(t).Relay(db, noPoll, outbox.RelayOptions{Report: rep.report}), rec, pub.publish)
 
-			if got := pub.published(); !slices.Equal(got, []string{"b"}) {
-				t.Errorf("published %v, want [b]: the corrupt row is never handed to the handler", got)
-			}
-			q := execArgs(rec, "SET q")
-			if len(q) != 1 || q[0][1] != int64(1) {
-				t.Fatalf("quarantined %v, want row 1", q)
-			}
-			if reason, _ := q[0][0].(string); !strings.Contains(reason, name+" does not decode") {
-				t.Errorf("reason = %q, want it to say the %s does not decode", reason, name)
-			}
-			row := []sqltest.Op{sqltest.OpBegin, sqltest.OpQuery, sqltest.OpExec, sqltest.OpCommit}
-			want := slices.Concat(row, row, []sqltest.Op{sqltest.OpBegin, sqltest.OpQuery, sqltest.OpRollback})
-			if ops := rec.Ops(); !slices.Equal(ops, want) {
-				t.Errorf("ops = %v, want %v: the quarantine commits in the row's own transaction", ops, want)
-			}
-			errs := rep.all()
-			if len(errs) != 1 {
-				t.Fatalf("reported %v, want the one quarantine", errs)
-			}
-			var qe *outbox.QuarantineError
-			if !errors.As(errs[0], &qe) || qe.Seq != 1 || qe.Event.ID != "" || qe.Reason != q[0][0] {
-				t.Errorf("report = %#v, want row 1's quarantine, with no event and the reason recorded", errs[0])
-			}
+				if got := pub.published(); !slices.Equal(got, []string{"b"}) {
+					t.Errorf("published %v, want [b]: the corrupt row is never handed to the handler", got)
+				}
+				q := execArgs(rec, "SET q")
+				if len(q) != 1 || q[0][1] != int64(1) {
+					t.Fatalf("quarantined %v, want row 1", q)
+				}
+				if reason, _ := q[0][0].(string); !strings.Contains(reason, name+" does not decode") {
+					t.Errorf("reason = %q, want it to say the %s does not decode", reason, name)
+				}
+				row := []sqltest.Op{sqltest.OpBegin, sqltest.OpQuery, sqltest.OpExec, sqltest.OpCommit}
+				want := slices.Concat(row, row, []sqltest.Op{sqltest.OpBegin, sqltest.OpQuery, sqltest.OpRollback})
+				if ops := rec.Ops(); !slices.Equal(ops, want) {
+					t.Errorf("ops = %v, want %v: the quarantine commits in the row's own transaction", ops, want)
+				}
+				errs := rep.all()
+				if len(errs) != 1 {
+					t.Fatalf("reported %v, want the one quarantine", errs)
+				}
+				var qe *outbox.QuarantineError
+				if !errors.As(errs[0], &qe) || qe.Seq != 1 || qe.Event.ID != "" || qe.Reason != q[0][0] {
+					t.Errorf("report = %#v, want row 1's quarantine, with no event and the reason recorded", errs[0])
+				}
+			})
 		})
 	}
 }
 
 func TestPermanentPublishFailureIsQuarantinedAndTheNextRowPublishes(t *testing.T) {
-	cause := errors.New("rejected by the broker")
-	db, rec := open(t,
-		claimEvent(t, 1, testEvent("a")), affected,
-		claimEvent(t, 2, testEvent("b")), affected,
-		noRow,
-	)
-	var rep reports
-	pub := publisher{fail: map[string]error{"a": event.Permanent(cause)}}
-	runPass(t, newOutbox(t).Relay(db, noPoll, outbox.RelayOptions{Report: rep.report}), rec, pub.publish)
+	synctest.Test(t, func(t *testing.T) {
+		cause := errors.New("rejected by the broker")
+		db, rec := open(t,
+			claimEvent(t, 1, testEvent("a")), affected,
+			claimEvent(t, 2, testEvent("b")), affected,
+			noRow,
+		)
+		var rep reports
+		pub := publisher{fail: map[string]error{"a": event.Permanent(cause)}}
+		runPass(t, newOutbox(t).Relay(db, noPoll, outbox.RelayOptions{Report: rep.report}), rec, pub.publish)
 
-	if got := pub.published(); !slices.Equal(got, []string{"a", "b"}) {
-		t.Errorf("published %v, want [a b]: the pass goes on past the quarantined row", got)
-	}
-	q := execArgs(rec, "SET q")
-	if len(q) != 1 || q[0][1] != int64(1) {
-		t.Fatalf("quarantined %v, want row 1", q)
-	}
-	if reason, _ := q[0][0].(string); !strings.Contains(reason, cause.Error()) {
-		t.Errorf("reason = %q, want it to carry the publish error", reason)
-	}
-	if marks := execArgs(rec, "SET p = 1"); len(marks) != 1 || marks[0][0] != int64(2) {
-		t.Errorf("marked %v, want only row 2 published", marks)
-	}
-	errs := rep.all()
-	if len(errs) != 1 {
-		t.Fatalf("reported %v, want the one quarantine", errs)
-	}
-	var qe *outbox.QuarantineError
-	if !errors.As(errs[0], &qe) || qe.Seq != 1 || qe.Event.ID != "a" {
-		t.Fatalf("report = %#v, want row 1's quarantine with its event", errs[0])
-	}
-	if !errors.Is(qe, cause) || !event.IsPermanent(qe) {
-		t.Errorf("quarantine %v does not carry the handler's permanent error", qe)
-	}
+		if got := pub.published(); !slices.Equal(got, []string{"a", "b"}) {
+			t.Errorf("published %v, want [a b]: the pass goes on past the quarantined row", got)
+		}
+		q := execArgs(rec, "SET q")
+		if len(q) != 1 || q[0][1] != int64(1) {
+			t.Fatalf("quarantined %v, want row 1", q)
+		}
+		if reason, _ := q[0][0].(string); !strings.Contains(reason, cause.Error()) {
+			t.Errorf("reason = %q, want it to carry the publish error", reason)
+		}
+		if marks := execArgs(rec, "SET p = 1"); len(marks) != 1 || marks[0][0] != int64(2) {
+			t.Errorf("marked %v, want only row 2 published", marks)
+		}
+		errs := rep.all()
+		if len(errs) != 1 {
+			t.Fatalf("reported %v, want the one quarantine", errs)
+		}
+		var qe *outbox.QuarantineError
+		if !errors.As(errs[0], &qe) || qe.Seq != 1 || qe.Event.ID != "a" {
+			t.Fatalf("report = %#v, want row 1's quarantine with its event", errs[0])
+		}
+		if !errors.Is(qe, cause) || !event.IsPermanent(qe) {
+			t.Errorf("quarantine %v does not carry the handler's permanent error", qe)
+		}
+	})
 }
 
 func TestTransientPublishFailureEndsThePassAndIsReported(t *testing.T) {
-	cause := errors.New("broker down")
-	db, rec := open(t, claimEvent(t, 1, testEvent("a")))
-	var rep reports
-	pub := publisher{fail: map[string]error{"a": cause}}
-	r := newOutbox(t).Relay(db, noPoll, outbox.RelayOptions{Report: rep.report})
+	synctest.Test(t, func(t *testing.T) {
+		cause := errors.New("broker down")
+		db, rec := open(t, claimEvent(t, 1, testEvent("a")))
+		var rep reports
+		pub := publisher{fail: map[string]error{"a": cause}}
+		r := newOutbox(t).Relay(db, noPoll, outbox.RelayOptions{Report: rep.report})
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	done := make(chan error, 1)
-	go func() { done <- r.Receive(ctx, pub.publish) }()
-	waitFor(t, "the report", func() bool { return len(rep.all()) > 0 })
-	for deadline := time.Now().Add(50 * time.Millisecond); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		stop := receive(t, r, pub.publish)
+		whenIdle(t, "the report", func() bool { return len(rep.all()) > 0 })
 		if !r.Ready() {
 			t.Fatal("a publish failure made the relay not ready; readiness speaks only for the database")
 		}
-	}
-	cancel()
-	if err := <-done; err != nil {
-		t.Fatalf("Receive = %v, want nil", err)
-	}
+		stop()
 
-	want := []sqltest.Op{sqltest.OpBegin, sqltest.OpQuery, sqltest.OpRollback}
-	if ops := rec.Ops(); !slices.Equal(ops, want) {
-		t.Errorf("ops = %v, want %v: the row is neither marked nor quarantined, and the pass ends", ops, want)
-	}
-	errs := rep.all()
-	if len(errs) != 1 {
-		t.Fatalf("reported %v, want the one publish failure", errs)
-	}
-	var pe *outbox.PublishError
-	if !errors.As(errs[0], &pe) || pe.Seq != 1 || pe.Event.ID != "a" || !errors.Is(pe, cause) {
-		t.Errorf("report = %#v, want row 1's publish error", errs[0])
-	}
-	if _, ok := errors.AsType[*outbox.QuarantineError](errs[0]); ok {
-		t.Error("a transient failure was reported as a quarantine")
-	}
+		want := []sqltest.Op{sqltest.OpBegin, sqltest.OpQuery, sqltest.OpRollback}
+		if ops := rec.Ops(); !slices.Equal(ops, want) {
+			t.Errorf("ops = %v, want %v: the row is neither marked nor quarantined, and the pass ends", ops, want)
+		}
+		errs := rep.all()
+		if len(errs) != 1 {
+			t.Fatalf("reported %v, want the one publish failure", errs)
+		}
+		var pe *outbox.PublishError
+		if !errors.As(errs[0], &pe) || pe.Seq != 1 || pe.Event.ID != "a" || !errors.Is(pe, cause) {
+			t.Errorf("report = %#v, want row 1's publish error", errs[0])
+		}
+		if _, ok := errors.AsType[*outbox.QuarantineError](errs[0]); ok {
+			t.Error("a transient failure was reported as a quarantine")
+		}
+	})
 }
 
 func TestQuarantineFailureEndsThePass(t *testing.T) {
-	broken := errors.New("connection reset")
-	db, rec := open(t, claim(1, []byte("not json"), nil), sqltest.Response{Err: broken})
-	var rep reports
-	var pub publisher
-	r := newOutbox(t).Relay(db, noPoll, outbox.RelayOptions{Report: rep.report})
+	synctest.Test(t, func(t *testing.T) {
+		broken := errors.New("connection reset")
+		db, rec := open(t, claim(1, []byte("not json"), nil), sqltest.Response{Err: broken})
+		var rep reports
+		var pub publisher
+		r := newOutbox(t).Relay(db, noPoll, outbox.RelayOptions{Report: rep.report})
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	done := make(chan error, 1)
-	go func() { done <- r.Receive(ctx, pub.publish) }()
-	waitFor(t, "the relay to become not ready", func() bool { return !r.Ready() && len(rep.all()) > 0 })
-	cancel()
-	if err := <-done; err != nil {
-		t.Fatalf("Receive = %v, want nil", err)
-	}
+		stop := receive(t, r, pub.publish)
+		whenIdle(t, "the relay to become not ready", func() bool { return !r.Ready() && len(rep.all()) > 0 })
+		stop()
 
-	want := []sqltest.Op{sqltest.OpBegin, sqltest.OpQuery, sqltest.OpExec, sqltest.OpRollback}
-	if ops := rec.Ops(); !slices.Equal(ops, want) {
-		t.Errorf("ops = %v, want %v: the pass ends on the failed quarantine", ops, want)
-	}
-	errs := rep.all()
-	if len(errs) != 1 || !errors.Is(errs[0], broken) {
-		t.Fatalf("reported %v, want the database error", errs)
-	}
-	if _, ok := errors.AsType[*outbox.QuarantineError](errs[0]); ok {
-		t.Error("a quarantine that failed was reported as made")
-	}
+		want := []sqltest.Op{sqltest.OpBegin, sqltest.OpQuery, sqltest.OpExec, sqltest.OpRollback}
+		if ops := rec.Ops(); !slices.Equal(ops, want) {
+			t.Errorf("ops = %v, want %v: the pass ends on the failed quarantine", ops, want)
+		}
+		errs := rep.all()
+		if len(errs) != 1 || !errors.Is(errs[0], broken) {
+			t.Fatalf("reported %v, want the database error", errs)
+		}
+		if _, ok := errors.AsType[*outbox.QuarantineError](errs[0]); ok {
+			t.Error("a quarantine that failed was reported as made")
+		}
+	})
 }
 
 func TestDatabaseErrorIsReportedAndMakesTheRelayNotReadyUntilAPassSucceeds(t *testing.T) {
-	broken := errors.New("connection reset")
-	db, rec := open(t, sqltest.Response{Err: broken})
-	var rep reports
-	var pub publisher
-	r := newOutbox(t).Relay(db, time.Millisecond, outbox.RelayOptions{Report: rep.report})
+	synctest.Test(t, func(t *testing.T) {
+		broken := errors.New("connection reset")
+		db, rec := open(t, sqltest.Response{Err: broken})
+		var rep reports
+		var pub publisher
+		const poll = time.Millisecond
+		r := newOutbox(t).Relay(db, poll, outbox.RelayOptions{Report: rep.report})
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	done := make(chan error, 1)
-	go func() { done <- r.Receive(ctx, pub.publish) }()
-	waitFor(t, "the report", func() bool { return len(rep.all()) > 0 })
-	waitFor(t, "the relay to become not ready", func() bool { return !r.Ready() })
-	errs := rep.all()
-	if len(errs) == 0 || !errors.Is(errs[0], broken) {
-		t.Fatalf("reported %v, want the database error first", errs)
-	}
-	for range 10000 {
+		stop := receive(t, r, pub.publish)
+		whenIdle(t, "the report", func() bool { return len(rep.all()) > 0 })
+		whenIdle(t, "the relay to become not ready", func() bool { return !r.Ready() })
+		errs := rep.all()
+		if len(errs) == 0 || !errors.Is(errs[0], broken) {
+			t.Fatalf("reported %v, want the database error first", errs)
+		}
 		rec.Queue(noRow)
-	}
-	waitFor(t, "the relay to become ready again", r.Ready)
-	cancel()
-	if err := <-done; err != nil {
-		t.Fatalf("Receive = %v, want nil", err)
-	}
+		time.Sleep(poll)
+		whenIdle(t, "the relay to become ready again", r.Ready)
+		stop()
+	})
 }
 
 func TestMarkThatChangesNoRowFailsThePass(t *testing.T) {
-	db, rec := open(t, claimEvent(t, 1, testEvent("a")), sqltest.Response{Affected: 0})
-	var rep reports
-	var pub publisher
-	runPass(t, newOutbox(t).Relay(db, noPoll, outbox.RelayOptions{Report: rep.report}), rec, pub.publish)
+	synctest.Test(t, func(t *testing.T) {
+		db, rec := open(t, claimEvent(t, 1, testEvent("a")), sqltest.Response{Affected: 0})
+		var rep reports
+		var pub publisher
+		runPass(t, newOutbox(t).Relay(db, noPoll, outbox.RelayOptions{Report: rep.report}), rec, pub.publish)
 
-	errs := rep.all()
-	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "changed 0 rows") {
-		t.Errorf("reported %v, want the mark that changed no row", errs)
-	}
-	if ops := rec.Ops(); slices.Contains(ops, sqltest.OpCommit) {
-		t.Errorf("ops = %v: a mark that changed no row was committed", ops)
-	}
+		errs := rep.all()
+		if len(errs) != 1 || !strings.Contains(errs[0].Error(), "changed 0 rows") {
+			t.Errorf("reported %v, want the mark that changed no row", errs)
+		}
+		if ops := rec.Ops(); slices.Contains(ops, sqltest.OpCommit) {
+			t.Errorf("ops = %v: a mark that changed no row was committed", ops)
+		}
+	})
 }
 
 func TestQuarantineThatChangesNoRowFailsThePass(t *testing.T) {
-	db, rec := open(t, claim(1, []byte("not json"), nil), sqltest.Response{Affected: 0})
-	var rep reports
-	var pub publisher
-	runPass(t, newOutbox(t).Relay(db, noPoll, outbox.RelayOptions{Report: rep.report}), rec, pub.publish)
+	synctest.Test(t, func(t *testing.T) {
+		db, rec := open(t, claim(1, []byte("not json"), nil), sqltest.Response{Affected: 0})
+		var rep reports
+		var pub publisher
+		runPass(t, newOutbox(t).Relay(db, noPoll, outbox.RelayOptions{Report: rep.report}), rec, pub.publish)
 
-	errs := rep.all()
-	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "changed 0 rows") {
-		t.Errorf("reported %v, want the quarantine that changed no row", errs)
-	}
-	if ops := rec.Ops(); slices.Contains(ops, sqltest.OpCommit) {
-		t.Errorf("ops = %v: a quarantine that changed no row was committed", ops)
-	}
+		errs := rep.all()
+		if len(errs) != 1 || !strings.Contains(errs[0].Error(), "changed 0 rows") {
+			t.Errorf("reported %v, want the quarantine that changed no row", errs)
+		}
+		if ops := rec.Ops(); slices.Contains(ops, sqltest.OpCommit) {
+			t.Errorf("ops = %v: a quarantine that changed no row was committed", ops)
+		}
+	})
 }
 
 func TestTimeoutEndsAHungHandler(t *testing.T) {
-	db, rec := open(t, claimEvent(t, 1, testEvent("a")))
-	var rep reports
-	r := newOutbox(t).Relay(db, noPoll, outbox.RelayOptions{Report: rep.report, Timeout: 20 * time.Millisecond})
-	hung := func(ctx context.Context, _ event.Event) error {
-		<-ctx.Done()
-		return ctx.Err()
-	}
-	runPass(t, r, rec, hung)
+	synctest.Test(t, func(t *testing.T) {
+		db, rec := open(t, claimEvent(t, 1, testEvent("a")))
+		var rep reports
+		const timeout = 20 * time.Millisecond
+		r := newOutbox(t).Relay(db, noPoll, outbox.RelayOptions{Report: rep.report, Timeout: timeout})
+		hung := func(ctx context.Context, _ event.Event) error {
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		stop := receive(t, r, hung)
+		time.Sleep(timeout)
+		passEnded(t, rec)
+		stop()
 
-	errs := rep.all()
-	if len(errs) != 1 || !errors.Is(errs[0], context.DeadlineExceeded) {
-		t.Fatalf("reported %v, want the handler's deadline", errs)
-	}
-	if _, ok := errors.AsType[*outbox.PublishError](errs[0]); !ok {
-		t.Errorf("report = %#v, want a transient publish error: a timeout is not permanent", errs[0])
-	}
+		errs := rep.all()
+		if len(errs) != 1 || !errors.Is(errs[0], context.DeadlineExceeded) {
+			t.Fatalf("reported %v, want the handler's deadline", errs)
+		}
+		if _, ok := errors.AsType[*outbox.PublishError](errs[0]); !ok {
+			t.Errorf("report = %#v, want a transient publish error: a timeout is not permanent", errs[0])
+		}
+	})
 }
 
 func TestStopSettlesTheRowInFlight(t *testing.T) {
@@ -439,59 +453,60 @@ func TestNoDrainMakesNoLastPass(t *testing.T) {
 }
 
 func TestReportGetsTheReceivingContext(t *testing.T) {
-	type key struct{}
-	db, rec := open(t, claim(1, []byte("not json"), nil), affected, noRow)
-	var got []any
-	var mu sync.Mutex
-	report := func(ctx context.Context, _ error) {
+	synctest.Test(t, func(t *testing.T) {
+		type key struct{}
+		db, rec := open(t, claim(1, []byte("not json"), nil), affected, noRow)
+		var got []any
+		var mu sync.Mutex
+		report := func(ctx context.Context, _ error) {
+			mu.Lock()
+			defer mu.Unlock()
+			got = append(got, ctx.Value(key{}))
+		}
+		var pub publisher
+		r := newOutbox(t).Relay(db, noPoll, outbox.RelayOptions{Report: report})
+		ctx, cancel := context.WithCancel(context.WithValue(t.Context(), key{}, "receiving"))
+		done := make(chan error, 1)
+		go func() { done <- r.Receive(ctx, pub.publish) }()
+		whenIdle(t, "the pass to end", func() bool { return rec.Pending() == 0 && len(rec.Ops()) == 7 })
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatalf("Receive = %v, want nil", err)
+		}
 		mu.Lock()
 		defer mu.Unlock()
-		got = append(got, ctx.Value(key{}))
-	}
-	var pub publisher
-	r := newOutbox(t).Relay(db, noPoll, outbox.RelayOptions{Report: report})
-	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), key{}, "receiving"))
-	done := make(chan error, 1)
-	go func() { done <- r.Receive(ctx, pub.publish) }()
-	waitFor(t, "the pass to end", func() bool { return rec.Pending() == 0 && len(rec.Ops()) == 7 })
-	cancel()
-	if err := <-done; err != nil {
-		t.Fatalf("Receive = %v, want nil", err)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if len(got) != 1 || got[0] != "receiving" {
-		t.Errorf("report contexts carried %v, want the receiving context's value", got)
-	}
+		if len(got) != 1 || got[0] != "receiving" {
+			t.Errorf("report contexts carried %v, want the receiving context's value", got)
+		}
+	})
 }
 
 func TestNilReportDiscards(t *testing.T) {
-	db, rec := open(t, claim(1, []byte("not json"), nil), affected, noRow)
-	var pub publisher
-	runPass(t, newOutbox(t).Relay(db, noPoll, outbox.RelayOptions{}), rec, pub.publish)
-	if q := execArgs(rec, "SET q"); len(q) != 1 {
-		t.Errorf("quarantined %v, want row 1 without a report function", q)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		db, rec := open(t, claim(1, []byte("not json"), nil), affected, noRow)
+		var pub publisher
+		runPass(t, newOutbox(t).Relay(db, noPoll, outbox.RelayOptions{}), rec, pub.publish)
+		if q := execArgs(rec, "SET q"); len(q) != 1 {
+			t.Errorf("quarantined %v, want row 1 without a report function", q)
+		}
+	})
 }
 
 func TestReadyFromTheStartOfReceive(t *testing.T) {
-	db, _ := open(t, noRow)
-	r := newOutbox(t).Relay(db, noPoll, outbox.RelayOptions{})
-	if r.Ready() {
-		t.Error("ready before Receive")
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	var pub publisher
-	go func() { done <- r.Receive(ctx, pub.publish) }()
-	waitFor(t, "the relay to be ready", r.Ready)
-	cancel()
-	if err := <-done; err != nil {
-		t.Fatalf("Receive = %v, want nil", err)
-	}
-	if r.Ready() {
-		t.Error("ready after Receive returned")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		db, _ := open(t, noRow)
+		r := newOutbox(t).Relay(db, noPoll, outbox.RelayOptions{})
+		if r.Ready() {
+			t.Error("ready before Receive")
+		}
+		var pub publisher
+		stop := receive(t, r, pub.publish)
+		whenIdle(t, "the relay to be ready", r.Ready)
+		stop()
+		if r.Ready() {
+			t.Error("ready after Receive returned")
+		}
+	})
 }
 
 func TestRelayPanicsOnABadPollTimeoutOrDrain(t *testing.T) {
@@ -523,20 +538,22 @@ func TestTimeoutBoundsEachHandler(t *testing.T) {
 		"positive":          {3 * time.Second, 3 * time.Second},
 	} {
 		t.Run(name, func(t *testing.T) {
-			db, rec := open(t, claimEvent(t, 1, testEvent("a")), affected, noRow)
-			var left time.Duration
-			handler := func(ctx context.Context, _ event.Event) error {
-				deadline, ok := ctx.Deadline()
-				if !ok {
-					t.Error("the handler's context has no deadline")
+			synctest.Test(t, func(t *testing.T) {
+				db, rec := open(t, claimEvent(t, 1, testEvent("a")), affected, noRow)
+				var left time.Duration
+				handler := func(ctx context.Context, _ event.Event) error {
+					deadline, ok := ctx.Deadline()
+					if !ok {
+						t.Error("the handler's context has no deadline")
+					}
+					left = time.Until(deadline)
+					return nil
 				}
-				left = time.Until(deadline)
-				return nil
-			}
-			runPass(t, newOutbox(t).Relay(db, noPoll, outbox.RelayOptions{Timeout: tc.timeout}), rec, handler)
-			if left > tc.want || left < tc.want-time.Second {
-				t.Errorf("the handler had %v left, want just under %v", left, tc.want)
-			}
+				runPass(t, newOutbox(t).Relay(db, noPoll, outbox.RelayOptions{Timeout: tc.timeout}), rec, handler)
+				if left > tc.want || left < tc.want-time.Second {
+					t.Errorf("the handler had %v left, want just under %v", left, tc.want)
+				}
+			})
 		})
 	}
 }
@@ -565,22 +582,24 @@ func (g *heldGate) counts() (held, granted int) {
 }
 
 func TestGateIsHeldSharedForEachRow(t *testing.T) {
-	db, rec := open(t,
-		claimEvent(t, 1, testEvent("a")), affected,
-		claimEvent(t, 2, testEvent("b")), affected,
-		noRow,
-	)
-	var g heldGate
-	handler := func(context.Context, event.Event) error {
-		if held, _ := g.counts(); held != 1 {
-			t.Errorf("the handler ran with %d holders of the gate, want 1", held)
+	synctest.Test(t, func(t *testing.T) {
+		db, rec := open(t,
+			claimEvent(t, 1, testEvent("a")), affected,
+			claimEvent(t, 2, testEvent("b")), affected,
+			noRow,
+		)
+		var g heldGate
+		handler := func(context.Context, event.Event) error {
+			if held, _ := g.counts(); held != 1 {
+				t.Errorf("the handler ran with %d holders of the gate, want 1", held)
+			}
+			return nil
 		}
-		return nil
-	}
-	runPass(t, newOutbox(t).Relay(db, noPoll, outbox.RelayOptions{Gate: &g}), rec, handler)
-	if held, granted := g.counts(); held != 0 || granted != 3 {
-		t.Errorf("the gate has %d holders after %d grants, want 0 after 3: one per claim", held, granted)
-	}
+		runPass(t, newOutbox(t).Relay(db, noPoll, outbox.RelayOptions{Gate: &g}), rec, handler)
+		if held, granted := g.counts(); held != 0 || granted != 3 {
+			t.Errorf("the gate has %d holders after %d grants, want 0 after 3: one per claim", held, granted)
+		}
+	})
 }
 
 type nilGate struct{}
@@ -590,22 +609,19 @@ var errNilGate = errors.New("nil gate")
 func (*nilGate) Shared(context.Context) (func(), error) { return nil, errNilGate }
 
 func TestGateHoldingANilPointerIsHeld(t *testing.T) {
-	db, rec := open(t)
-	var rep reports
-	var pub publisher
-	r := newOutbox(t).Relay(db, noPoll, outbox.RelayOptions{Report: rep.report, Gate: (*nilGate)(nil)})
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- r.Receive(ctx, pub.publish) }()
-	waitFor(t, "the gate's failure", func() bool { return len(rep.all()) > 0 })
-	cancel()
-	if err := <-done; err != nil {
-		t.Fatalf("Receive = %v, want nil", err)
-	}
-	if errs := rep.all(); len(errs) != 1 || !errors.Is(errs[0], errNilGate) {
-		t.Errorf("reported %v, want the nil gate's failure", errs)
-	}
-	if ops := rec.Ops(); len(ops) != 0 {
-		t.Errorf("ops = %v, want none: the gate refused the row", ops)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		db, rec := open(t)
+		var rep reports
+		var pub publisher
+		r := newOutbox(t).Relay(db, noPoll, outbox.RelayOptions{Report: rep.report, Gate: (*nilGate)(nil)})
+		stop := receive(t, r, pub.publish)
+		whenIdle(t, "the gate's failure", func() bool { return len(rep.all()) > 0 })
+		stop()
+		if errs := rep.all(); len(errs) != 1 || !errors.Is(errs[0], errNilGate) {
+			t.Errorf("reported %v, want the nil gate's failure", errs)
+		}
+		if ops := rec.Ops(); len(ops) != 0 {
+			t.Errorf("ops = %v, want none: the gate refused the row", ops)
+		}
+	})
 }

@@ -4,11 +4,11 @@
 task.run_auto_install = false
 
 [tools]
-go = "1.27.4"
-golangci-lint = "2.15.0"
+go = "1.27.5"
+golangci-lint = "2.16.0"
 jq = "1.8.2"
 "aqua:google/go-containerregistry" = "0.22.1"
-"github:standards-lab/claude-plugins" = { version = "0.26.0", version_prefix = "marathon/v" }
+"github:standards-lab/claude-plugins" = { version = "0.27.0", version_prefix = "marathon/v" }
 
 [env]
 GO_MODULES = ". postgres nats"
@@ -18,21 +18,37 @@ HOLDS = '''
 '''
 
 [tasks.currency]
-description = "Report every mise tool, Go version, requirement, action pin, image tag, and Dockerfile source ARG behind its latest, a held one with its reason; writes nothing"
+description = "Report every mise tool, Go version, toolchain line, direct and tool requirement, action pin, image tag, and Dockerfile source ARG behind its latest, a held one with its reason; writes nothing"
 run = "scripts/currency.sh report"
 
 [tasks.upgrade]
-description = "Bump the mise tools, then each module's go directive (to the current Go minor, with no toolchain line) and direct requirements, with a tidy, then the action pins, image tags, Dockerfile FROM tags, and Dockerfile source ARGs, to their latest, but a held one; rewrites mise.toml, go.mod, go.sum, the workflows, and the compose files"
+description = "Bump the mise tools, then each module's go directive (to the current Go minor, with no toolchain line) and direct and tool requirements, with a tidy, then the action pins, image tags, Dockerfile FROM tags, and Dockerfile source ARGs, to their latest, but a held one; rewrites mise.toml, go.mod, go.sum, the workflows, and the compose files"
 run = "scripts/currency.sh upgrade"
 
 [tasks.fmt]
 description = "Format all Go source"
 run = "gofmt -w ."
 
-[tasks.up]
-description = "Start every compose service and wait until each is healthy"
+[tasks."db:up"]
+description = "Build and start the compose PostgreSQL and wait until it is healthy"
+run = "docker compose up -d --wait --build postgres"
+
+[tasks."db:down"]
+description = "Stop the compose PostgreSQL, discarding its data"
+run = "docker compose down postgres"
+
+[tasks."nats:up"]
+description = "Build and start the compose NATS and wait until it is healthy"
+run = "docker compose up -d --wait --build nats"
+
+[tasks."nats:down"]
+description = "Stop the compose NATS, discarding its data"
+run = "docker compose down nats"
+
+[tasks."stack:up"]
+description = "Build and start the compose stack, PostgreSQL and NATS, and wait until both are healthy"
 run = "docker compose up -d --wait --build"
 
-[tasks.down]
-description = "Stop every compose service, discarding its data"
+[tasks."stack:down"]
+description = "Stop the compose stack, discarding its data"
 run = "docker compose down"

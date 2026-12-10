@@ -14,8 +14,8 @@
 //     when the test ends
 //
 // [Open] serves the provider's own integration suite; [Scratch] and
-// [ScratchQueue] also serve a service's harness, which points a service
-// process at a server of its choosing. Open reads the environment, and
+// [ScratchQueue] also serve a service's integration tier, which points a
+// service process at a server of its choosing. Open reads the environment, and
 // Scratch and ScratchQueue take the server. Neither creates anything: the
 // broker or queue the test points at the stream provisions it, and the
 // cleanup, registered first, runs after that broker's or queue's own. A
